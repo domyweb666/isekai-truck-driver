@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
-          curl -fsSL -o godot.zip "${BASE}/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          curl -fsSL -o godot.zip "${BASE}/Godot_v${GODOT_VERSION}_macos.arm64.zip"
           curl -fsSL -o templates.tpz "${BASE}/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q godot.zip -d "$RUNNER_TEMP/godot"
           TPL="$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATES_DIR}"
