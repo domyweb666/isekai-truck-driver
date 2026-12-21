@@ -1,0 +1,102 @@
+class_name Npc
+extends Node3D
+## 路人。平常走路，卡車逼近時先驚嚇、再往旁邊撲。
+
+enum State { WALK, ALERT, DODGE }
+enum Kind { RESIDENT, OFFICE, JOGGER }
+
+const SKINS := ["f2c9a0", "e0ac7e", "c98d62", "f7d7b8"]
+const HAIRS := ["3a2a20", "1f1f24", "8a5a2b", "d9b25a", "b5452f"]
+
+var kind: Kind = Kind.RESIDENT
+var shirt := Color.WHITE
+var skin := Color.WHITE
+var hair := Color.BLACK
+var points := 100
+var move_dir := Vector3.ZERO
+var move_speed := 1.5
+var crossing := false
+var state: State = State.WALK
+## 卡車是否已經開過這個人（用來判定擦身）
+var passed := false
+
+var _timer := 0.0
+var _dodge_dir := 1.0
+var _visual: Node3D
+var _bang: Label3D
+var _t := randf() * 10.0
+
+
+func _ready() -> void:
+	skin = Color(SKINS[randi() % SKINS.size()])
+	hair = Color(HAIRS[randi() % HAIRS.size()])
+	_visual = Node3D.new()
+	add_child(_visual)
+	_visual.add_child(Greybox.capsule(0.3, 0.95, shirt, Vector3(0, 0.9, 0)))
+	for sx: float in [-1.0, 1.0]:
+		_visual.add_child(Greybox.capsule(0.11, 0.6, Color("34384a"), Vector3(sx * 0.15, 0.3, 0)))
+	var h := Greybox.head(0.38, skin, hair)
+	h.position = Vector3(0, 1.62, 0)
+	_visual.add_child(h)
+
+	_bang = Label3D.new()
+	_bang.text = "!!"
+	_bang.font_size = 160
+	_bang.outline_size = 30
+	_bang.modulate = Color("ffd21f")
+	_bang.outline_modulate = Color("202020")
+	_bang.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_bang.no_depth_test = true
+	_bang.position = Vector3(0.35, 2.4, 0)
+	_bang.visible = false
+	add_child(_bang)
+	_face(move_dir)
+
+
+func on_road() -> bool:
+	return absf(position.x) < Game.cfg.road_half_width + 0.3
+
+
+func tick(delta: float, truck: Truck) -> void:
+	var cfg := Game.cfg
+	_t += delta
+	var ahead := truck.position.z - Truck.HALF_LENGTH - position.z  # 正值 = 在車頭前方
+	var dx := position.x - truck.position.x
+	var moving := false
+
+	match state:
+		State.WALK:
+			if move_speed > 0.0 and move_dir != Vector3.ZERO:
+				position += move_dir * move_speed * delta
+				moving = true
+			if crossing and absf(position.x) > cfg.road_half_width + 1.5 and signf(position.x) == signf(move_dir.x):
+				crossing = false
+				move_dir = Vector3(0, 0, -1.0 if randf() < 0.5 else 1.0)
+				_face(move_dir)
+			if ahead > 0.0 and ahead < cfg.alert_distance and absf(dx) < cfg.alert_lane_width and on_road():
+				state = State.ALERT
+				_timer = cfg.reaction_time * (1.6 if kind == Kind.OFFICE else 1.0)
+				_bang.visible = true
+		State.ALERT:
+			_timer -= delta
+			_visual.scale.y = 1.0 + sin(_t * 60.0) * 0.04
+			if _timer <= 0.0:
+				state = State.DODGE
+				_visual.scale.y = 1.0
+				_dodge_dir = signf(dx) if absf(dx) > 0.05 else (1.0 if randf() < 0.5 else -1.0)
+				_face(Vector3(_dodge_dir, 0, 0))
+		State.DODGE:
+			position.x += _dodge_dir * cfg.dodge_speed * delta
+			moving = true
+			if absf(position.x) > cfg.road_half_width + 1.5:
+				state = State.WALK
+				move_speed = 0.0
+				_bang.visible = false
+
+	_visual.position.y = absf(sin(_t * 11.0)) * 0.09 if moving else 0.0
+	_visual.rotation.x = -0.35 if state == State.DODGE else 0.0
+
+
+func _face(dir: Vector3) -> void:
+	if _visual and dir.length_squared() > 0.001:
+		_visual.rotation.y = atan2(-dir.x, -dir.z)
