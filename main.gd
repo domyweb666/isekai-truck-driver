@@ -5,6 +5,9 @@ extends Node3D
 ##   --idle            完全不操作，看多久被抓
 ##   --soak            自動駕駛連開 10 分鐘（不會被抓），每分鐘印記憶體與節點數。
 ##                     搭配引擎參數 --fixed-fps 60 可以用比實際快很多的速度跑完
+##   --restart-test    不操作到被抓，自動按重來，量三次「按下重來到新一局第一幀」的毫秒數
+##   --buttons         用方向鍵模式開始（不會存檔）
+##   --shot-menu       截圖前先打開暫停選單
 ##   --ramtest         固定 2 星，只測「把警車擠去撞路邊」與「加速撞飛警車」
 ##   --shot=路徑.png    自動駕駛跑到指定秒數後存截圖並結束（搭配 --shot-at=秒數）
 ##   --cfg:名稱=數值    臨時覆蓋 GameConfig 的某個數值
@@ -21,6 +24,10 @@ var _idle := false
 var _ramtest := false
 var _soak := false
 var _soak_next := 0.0
+var _restart_test := false
+var _shot_menu := false
+var _first_frame := true
+var _over_wait := 0.0
 var _shot_path := ""
 var _shot_at := 7.0
 var _time := 0.0
@@ -40,6 +47,15 @@ func _ready() -> void:
 			_autotest = true
 			_soak = true
 			Game.invincible = true
+		elif a == "--restart-test":
+			_autotest = true
+			_idle = true
+			_restart_test = true
+			Game.cfg.wanted_per_second = 6.0
+		elif a == "--buttons":
+			Game.control_buttons = true
+		elif a == "--shot-menu":
+			_shot_menu = true
 		elif a == "--ramtest":
 			_autotest = true
 			_ramtest = true
@@ -126,6 +142,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _first_frame:
+		_first_frame = false
+		if Game.restart_ms > 0 and _restart_test:
+			# 等這一幀真的畫完再計時
+			await RenderingServer.frame_post_draw
+			print("RESTART #%d took %d ms" % [Game.restart_count, Time.get_ticks_msec() - Game.restart_ms])
 	if not _autotest:
 		return
 	_frames += 1
@@ -139,6 +161,17 @@ func _physics_process(delta: float) -> void:
 	if not _autotest or _reported:
 		return
 	_time += delta
+	if _restart_test:
+		if not Game.is_playing():
+			_over_wait += delta
+			if _over_wait > 0.5:
+				if Game.restart_count >= 3:
+					_reported = true
+					get_tree().quit()
+				else:
+					_reported = true
+					Game.restart()
+		return
 	if _ramtest:
 		_ram_pilot()
 		if _time > 60.0:
@@ -163,6 +196,9 @@ func _physics_process(delta: float) -> void:
 	if _shot_path != "":
 		if _time >= _shot_at:
 			_reported = true
+			if _shot_menu:
+				Game.set_paused(true)
+				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(_shot_path)
 			_report()
@@ -261,6 +297,7 @@ func _report() -> void:
 		Game.wanted, Game.wanted_level, Game.stat_peak_level, Game.police_downed, police.stat_rammed, police.stat_shoved, police.chasers.size()])
 	print("AUTOTEST ragdoll min_y=%.2f max_dist=%.1f bad_values=%d peak_full=%d" % [
 		Game.stat_min_y, Game.stat_max_dist, Game.stat_bad_values, Game.stat_peak_ragdolls])
+	print("AUTOTEST orders done=%d targets_spawned=%d near_miss=%d" % [Game.orders_done, spawner.stat_targets_spawned, Game.near_misses])
 	print("AUTOTEST obstacles slowed=%d smashed=%d police_crashed=%d pool created=%d reused=%d" % [
 		obstacles.stat_slowed, obstacles.stat_smashed, obstacles.stat_police_crashed, pool.created, pool.reused])
 	print("AUTOTEST frames=%d slow_frames=%d avg_fps=%.1f" % [_frames, _slow_frames, _frames / maxf(_time, 0.01)])

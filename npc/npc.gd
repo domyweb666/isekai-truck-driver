@@ -4,7 +4,7 @@ extends Node3D
 ## 會被物件池重複使用：外觀只建一次，每次上場前呼叫 prepare()。
 
 enum State { WALK, ALERT, DODGE }
-enum Kind { RESIDENT, OFFICE, JOGGER, COURIER }
+enum Kind { RESIDENT, OFFICE, JOGGER, COURIER, TARGET }
 
 const SKINS := ["f2c9a0", "e0ac7e", "c98d62", "f7d7b8"]
 const HAIRS := ["3a2a20", "1f1f24", "8a5a2b", "d9b25a", "b5452f"]
@@ -14,6 +14,8 @@ var shirt := Color.WHITE
 var skin := Color.WHITE
 var hair := Color.BLACK
 var points := 100
+## 訂單角色用：是哪一種（對應 Game.ORDERS）
+var order_id := 0
 var move_dir := Vector3.ZERO
 var move_speed := 1.5
 var crossing := false
@@ -27,6 +29,8 @@ var _visual: Node3D
 var _body: MeshInstance3D
 var _scooter: Node3D
 var _bang: Label3D
+var _marker: Label3D
+var _props: Array[Node3D] = []
 var _t := randf() * 10.0
 
 
@@ -53,6 +57,35 @@ func _ready() -> void:
 		_scooter.add_child(w)
 	_visual.add_child(_scooter)
 
+	# 訂單角色的配件：魔法帽、披風、皇冠
+	var hat := Node3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.42
+	cone.height = 0.8
+	hat.add_child(Greybox.mesh(cone, Color("6a3fb8"), Vector3(0, 2.3, 0)))
+	hat.add_child(Greybox.cylinder(0.6, 0.06, Color("6a3fb8"), Vector3(0, 1.93, 0)))
+	var cape := Node3D.new()
+	cape.add_child(Greybox.box(Vector3(0.7, 0.95, 0.08), Color("d83a3a"), Vector3(0, 0.95, 0.34)))
+	cape.add_child(Greybox.box(Vector3(0.1, 0.9, 0.1), Color("d9dde5"), Vector3(0.45, 1.1, -0.1)))
+	var crown := Node3D.new()
+	crown.add_child(Greybox.cylinder(0.26, 0.22, Color("ffd21f"), Vector3(0, 2.08, 0)))
+	crown.add_child(Greybox.box(Vector3(0.75, 0.5, 0.6), Color("ff9fd0"), Vector3(0, 0.45, 0)))
+	_props = [hat, cape, crown]
+	for p in _props:
+		_visual.add_child(p)
+
+	_marker = Label3D.new()
+	_marker.text = "▼"
+	_marker.font_size = 300
+	_marker.outline_size = 40
+	_marker.modulate = Color("ffd21f")
+	_marker.outline_modulate = Color("202020")
+	_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_marker.no_depth_test = true
+	_marker.position = Vector3(0, 3.6, 0)
+	add_child(_marker)
+
 	_bang = Label3D.new()
 	_bang.text = "!!"
 	_bang.font_size = 160
@@ -76,6 +109,9 @@ func prepare() -> void:
 	_visual.position = Vector3.ZERO
 	_body.material_override = Greybox.mat(shirt)
 	_scooter.visible = kind == Kind.COURIER
+	_marker.visible = kind == Kind.TARGET
+	for i in _props.size():
+		_props[i].visible = kind == Kind.TARGET and i == order_id
 	_face(move_dir)
 
 
@@ -89,6 +125,12 @@ func tick(delta: float, truck: Truck) -> void:
 	var ahead := truck.position.z - Truck.HALF_LENGTH - position.z  # 正值 = 在車頭前方
 	var dx := position.x - truck.position.x
 	var moving := false
+	var is_target := kind == Kind.TARGET
+	var alert_dist := cfg.order_alert_distance if is_target else cfg.alert_distance
+	var react := cfg.order_reaction if is_target else cfg.reaction_time * (1.6 if kind == Kind.OFFICE else 1.0)
+	var dodge := cfg.order_dodge_speed if is_target else cfg.dodge_speed
+	if is_target:
+		_marker.position.y = 3.6 + sin(_t * 6.0) * 0.2
 
 	match state:
 		State.WALK:
@@ -99,9 +141,9 @@ func tick(delta: float, truck: Truck) -> void:
 				crossing = false
 				move_dir = Vector3(0, 0, -1.0 if randf() < 0.5 else 1.0)
 				_face(move_dir)
-			if ahead > 0.0 and ahead < cfg.alert_distance and absf(dx) < cfg.alert_lane_width and on_road():
+			if ahead > 0.0 and ahead < alert_dist and absf(dx) < cfg.alert_lane_width and on_road():
 				state = State.ALERT
-				_timer = cfg.reaction_time * (1.6 if kind == Kind.OFFICE else 1.0)
+				_timer = react
 				_bang.visible = true
 		State.ALERT:
 			_timer -= delta
@@ -112,7 +154,7 @@ func tick(delta: float, truck: Truck) -> void:
 				_dodge_dir = signf(dx) if absf(dx) > 0.05 else (1.0 if randf() < 0.5 else -1.0)
 				_face(Vector3(_dodge_dir, 0, 0))
 		State.DODGE:
-			position.x += _dodge_dir * cfg.dodge_speed * delta
+			position.x += _dodge_dir * dodge * delta
 			moving = true
 			if absf(position.x) > cfg.road_half_width + 1.5:
 				state = State.WALK

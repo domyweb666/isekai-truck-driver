@@ -126,3 +126,20 @@ extends Resource
 @export var garbage_truck_speed := 9.0
 ## 加速撞飛障礙的分數
 @export var obstacle_points := 100
+
+@export_group("轉生訂單")
+@export var order_points := 500
+## 送到訂單角色時通緝值的變化（負值 = 轉生局幫忙關說）
+@export var order_wanted := -15.0
+## 整張訂單完成的額外獎金
+@export var order_bonus := 1000
+## 開局幾秒後出第一張訂單，以及完成後隔幾秒出下一張
+@export var order_first_delay := 4.0
+@export var order_next_delay := 3.0
+## 訂單角色每隔多遠出現一個
+@export var order_spawn_gap_min := 140.0
+@export var order_spawn_gap_max := 220.0
+## 訂單角色比一般人機警：更早發現、更快反應、跑更快
+@export var order_alert_distance := 18.0
+@export var order_reaction := 0.25
+@export var order_dodge_speed := 6.5

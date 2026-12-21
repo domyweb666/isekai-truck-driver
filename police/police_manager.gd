@@ -58,6 +58,16 @@ func _physics_process(delta: float) -> void:
 			slot_x = truck.position.x + side * SIDE_GAP
 			slot_z = 0.3
 
+		# 降星後多出來的警車：放慢落後，離遠了就收隊
+		var retreating := i >= cfg.police_count[level]
+		if retreating:
+			slot_x = car.position.x
+			slot_z = 80.0
+			if dz > 38.0:
+				car.queue_free()
+				chasers.remove_at(i)
+				continue
+
 		# 前方近距離有障礙會試著閃，但看得不遠，來不及就會撞上
 		if obstacles:
 			for o in obstacles.obstacles:
@@ -70,8 +80,8 @@ func _physics_process(delta: float) -> void:
 
 		# 前進速度
 		var gap := dz - slot_z  # 正值 = 還沒到位
-		var top := truck.base_speed * cfg.police_speed[level]
-		if gap > cfg.police_catchup_distance:
+		var top := truck.base_speed * (0.6 if retreating else cfg.police_speed[level])
+		if gap > cfg.police_catchup_distance and not retreating:
 			top += cfg.police_catchup_bonus
 		var want := minf(truck.speed + clampf(gap * 2.0, -10.0, 12.0), top)
 		car.speed = move_toward(car.speed, want, 14.0 * delta)

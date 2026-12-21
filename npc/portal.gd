@@ -3,6 +3,7 @@ extends Node3D
 ## 傳送門。出現、把人吸進去、消失。
 
 var drift := Vector3.ZERO
+var ring_color := Color("c86bff")
 
 
 func _ready() -> void:
@@ -12,7 +13,7 @@ func _ready() -> void:
 	ring.outer_radius = 1.1
 	ring.rings = 20
 	ring.ring_segments = 8
-	add_child(Greybox.mesh(ring, Color("c86bff"), Vector3.ZERO, true))
+	add_child(Greybox.mesh(ring, ring_color, Vector3.ZERO, true))
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.85
 	disc.bottom_radius = 0.85

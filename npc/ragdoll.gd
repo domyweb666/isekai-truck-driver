@@ -14,6 +14,8 @@ var skin := Color("f2c9a0")
 var hair := Color("3a2a20")
 var velocity := Vector3.ZERO
 var full := true
+## 訂單角色：傳送門是金色的
+var gold := false
 var truck: Truck
 var pool: Pool
 
@@ -103,6 +105,8 @@ func _start_suck() -> void:
 	for b in _bodies:
 		b.freeze = true
 	_portal = Portal.new()
+	if gold:
+		_portal.ring_color = Color("ffd21f")
 	_portal.position = Vector3(center.x, maxf(center.y - 0.5, 0.4), center.z)
 	# 傳送門跟著人往前飄，不會一開就被卡車甩到鏡頭後面
 	_portal.drift = Vector3(0, 0, forward_speed * 0.9)

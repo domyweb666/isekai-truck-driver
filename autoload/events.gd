@@ -12,3 +12,6 @@ signal police_down(pos: Vector3, points: int)
 signal truck_slowed
 signal game_over
 signal obstacle_smashed(pos: Vector3, points: int)
+signal order_changed
+signal order_completed(order_name: String, bonus: int)
+signal paused_changed(paused: bool)

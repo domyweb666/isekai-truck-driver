@@ -4,6 +4,12 @@ extends Node
 enum State { PLAYING, OVER }
 
 const SAVE_PATH := "user://save.cfg"
+## 轉生訂單的角色。color 是衣服顏色。
+const ORDERS := [
+	{"name": "魔法學徒", "color": "8f5bd6"},
+	{"name": "勇者候補", "color": "3f7fe0"},
+	{"name": "落難公主", "color": "ff7fb8"},
+]
 
 var cfg: GameConfig = load("res://config/game_config.tres")
 
@@ -12,6 +18,16 @@ var save_enabled := true
 ## 長時間測試用：攔截條不會滿
 var invincible := false
 var state: State = State.PLAYING
+## 操作方式：false = 左半螢幕拖曳，true = 左下兩顆方向鍵
+var control_buttons := false
+## 目前的訂單。order_id = -1 表示正在等下一張
+var order_id := -1
+var order_progress := 0
+var order_goal := 1
+var orders_done := 0
+## 測試用：上次按重來的時間點（毫秒）與重來次數
+var restart_ms := 0
+var restart_count := 0
 var run_time := 0.0
 var score := 0
 var best := 0
@@ -39,6 +55,8 @@ var stat_peak_level := 0
 var _combo_left := 0.0
 var _since_hit := 0.0
 var _stopping := false
+var _order_wait := 4.0
+var _last_order := -1
 
 
 func _ready() -> void:
@@ -46,6 +64,17 @@ func _ready() -> void:
 	var f := ConfigFile.new()
 	if f.load(SAVE_PATH) == OK:
 		best = int(f.get_value("score", "best", 0))
+		control_buttons = bool(f.get_value("settings", "buttons", false))
+	_order_wait = cfg.order_first_delay
+
+
+func save() -> void:
+	if not save_enabled:
+		return
+	var f := ConfigFile.new()
+	f.set_value("score", "best", best)
+	f.set_value("settings", "buttons", control_buttons)
+	f.save(SAVE_PATH)
 
 
 ## 重新開始一局。最高分保留。
@@ -65,10 +94,27 @@ func reset() -> void:
 	_combo_left = 0.0
 	_since_hit = 0.0
 	_stopping = false
+	order_id = -1
+	order_progress = 0
+	order_goal = 1
+	orders_done = 0
+	_order_wait = cfg.order_first_delay
 	Engine.time_scale = 1.0
 
 
+func set_paused(value: bool) -> void:
+	if state != State.PLAYING:
+		value = false
+	if get_tree().paused == value:
+		return
+	get_tree().paused = value
+	Events.paused_changed.emit(value)
+
+
 func restart() -> void:
+	restart_ms = Time.get_ticks_msec()
+	restart_count += 1
+	get_tree().paused = false
 	reset()
 	get_tree().reload_current_scene()
 
@@ -104,6 +150,40 @@ func _physics_process(delta: float) -> void:
 	if _since_hit > cfg.wanted_decay_delay:
 		change -= cfg.wanted_decay
 	add_wanted(change * delta)
+
+	if order_id < 0:
+		_order_wait -= delta
+		if _order_wait <= 0.0:
+			_start_order()
+
+
+func _start_order() -> void:
+	var pick := randi() % ORDERS.size()
+	if pick == _last_order:
+		pick = (pick + 1) % ORDERS.size()
+	_last_order = pick
+	order_id = pick
+	order_progress = 0
+	# 前兩張只要送一個人，之後要送兩個
+	order_goal = 1 if orders_done < 2 else 2
+	Events.order_changed.emit()
+
+
+## 送到訂單角色。回傳這一下拿到的分數。
+func add_order_hit(boosted: bool) -> int:
+	var pts := add_hit(cfg.order_points, boosted)
+	add_wanted(cfg.order_wanted)
+	order_progress += 1
+	if order_progress >= order_goal:
+		var done_name: String = ORDERS[order_id]["name"]
+		orders_done += 1
+		score += cfg.order_bonus
+		order_id = -1
+		_order_wait = cfg.order_next_delay
+		Events.order_completed.emit(done_name, cfg.order_bonus)
+		Events.score_changed.emit(score, combo)
+	Events.order_changed.emit()
+	return pts
 
 
 func add_wanted(amount: float) -> void:
@@ -169,10 +249,7 @@ func _end_run() -> void:
 	Engine.time_scale = 1.0
 	if score > best:
 		best = score
-		if save_enabled:
-			var f := ConfigFile.new()
-			f.set_value("score", "best", best)
-			f.save(SAVE_PATH)
+		save()
 	Events.game_over.emit()
 
 

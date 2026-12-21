@@ -10,6 +10,8 @@ var base_speed := 0.0
 ## 玩家想要卡車去的橫向位置。觸控和鍵盤都只改這個值。
 var target_x := 0.0
 var lateral_velocity := 0.0
+## 按鈕模式用：HUD 的方向鍵把這個設成 -1 / 0 / 1
+var touch_axis := 0.0
 
 var _elapsed := 0.0
 var _boost_left := 0.0
@@ -78,7 +80,7 @@ func _physics_process(delta: float) -> void:
 		speed *= lerpf(1.0, cfg.slow_factor, clampf(_slow_left / cfg.slow_time, 0.0, 1.0))
 
 	# 鍵盤（電腦測試用）
-	var axis := Input.get_axis("ui_left", "ui_right")
+	var axis := Input.get_axis("ui_left", "ui_right") + touch_axis
 	if Input.is_physical_key_pressed(KEY_A):
 		axis -= 1.0
 	if Input.is_physical_key_pressed(KEY_D):

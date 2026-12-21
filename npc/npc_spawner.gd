@@ -9,6 +9,9 @@ var truck: Truck
 var pool: Pool
 var npcs: Array[Npc] = []
 var _next_z := -45.0
+## 卡車開過這個位置之後，才會再出下一個訂單角色
+var _target_ready_z := 0.0
+var stat_targets_spawned := 0
 
 
 func _physics_process(delta: float) -> void:
@@ -20,6 +23,11 @@ func _physics_process(delta: float) -> void:
 	while _next_z > truck.position.z - cfg.spawn_ahead:
 		_spawn(_next_z, ramp)
 		_next_z -= randf_range(cfg.spawn_gap_min, cfg.spawn_gap_max) * gap_scale
+
+	# 有訂單、而且場上沒有還沒開過的訂單角色，就在前方放一個
+	if Game.order_id >= 0 and truck.position.z < _target_ready_z and not _has_live_target():
+		_spawn_target(truck.position.z - cfg.spawn_ahead)
+		_target_ready_z = truck.position.z - randf_range(cfg.order_spawn_gap_min, cfg.order_spawn_gap_max)
 
 	var reach_x := cfg.truck_half_width + cfg.npc_radius
 	for i in range(npcs.size() - 1, -1, -1):
@@ -38,6 +46,32 @@ func _physics_process(delta: float) -> void:
 		if dz > 18.0:
 			pool.give("npc", n)
 			npcs.remove_at(i)
+
+
+func _has_live_target() -> bool:
+	for n in npcs:
+		if n.kind == Npc.Kind.TARGET and not n.passed:
+			return true
+	return false
+
+
+func _spawn_target(z: float) -> void:
+	var n := pool.take("npc") as Npc
+	if n == null:
+		n = Npc.new()
+	n.kind = Npc.Kind.TARGET
+	n.order_id = Game.order_id
+	n.shirt = Color(Game.ORDERS[Game.order_id]["color"])
+	n.points = Game.cfg.order_points
+	n.crossing = false
+	# 走在路中間，往前走
+	n.position = Vector3(randf_range(-3.5, 3.5), 0, z)
+	n.move_dir = Vector3(0, 0, -1)
+	n.move_speed = 2.0
+	add_child(n)
+	n.prepare()
+	npcs.append(n)
+	stat_targets_spawned += 1
 
 
 func _pick_kind(ramp: float) -> Npc.Kind:
@@ -110,7 +144,8 @@ func _spawn(z: float, ramp: float) -> void:
 func _hit(n: Npc) -> void:
 	var cfg := Game.cfg
 	var boosted := truck.is_boosting()
-	var pts := Game.add_hit(n.points, boosted)
+	var is_target := n.kind == Npc.Kind.TARGET
+	var pts := Game.add_order_hit(boosted) if is_target else Game.add_hit(n.points, boosted)
 
 	var up := randf_range(cfg.launch_up_min, cfg.launch_up_max)
 	if boosted:
@@ -130,6 +165,7 @@ func _hit(n: Npc) -> void:
 	rag.hair = n.hair
 	rag.velocity = vel
 	rag.truck = truck
+	rag.gold = is_target
 	# 生在車頭前面一點，避免一出生就卡在車身裡
 	rag.position = Vector3(n.position.x, 0.05, minf(n.position.z, truck.position.z - Truck.HALF_LENGTH - 0.45))
 	rag.reset_pose()
