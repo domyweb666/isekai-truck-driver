@@ -12,6 +12,11 @@ const MASK := 1 | 2 | 16  # 地面、卡車、障礙。布娃娃彼此不碰撞
 var shirt := Color.WHITE
 var skin := Color("f2c9a0")
 var hair := Color("3a2a20")
+## 跟被撞的路人一致的髮型與配件
+var hair_style := 0
+var helmet := false
+var band := false
+var tie := false
 var velocity := Vector3.ZERO
 var full := true
 ## 訂單角色：傳送門是金色的
@@ -26,6 +31,8 @@ var _shirt_meshes: Array[MeshInstance3D] = []
 var _skin_meshes: Array[MeshInstance3D] = []
 var _hair_meshes: Array[MeshInstance3D] = []
 var _torso: RigidBody3D
+var _head_node: Node3D
+var _tie: MeshInstance3D
 var _age := 0.0
 var _sucking := false
 var _suck_t := 0.0
@@ -67,6 +74,8 @@ func launch() -> void:
 		m.material_override = Greybox.mat(skin)
 	for m in _hair_meshes:
 		m.material_override = Greybox.mat(hair)
+	Greybox.style_head(_head_node, hair_style, helmet, band)
+	_tie.visible = tie
 	for b in _bodies:
 		b.linear_velocity = velocity + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))
 		b.angular_velocity = Vector3.ZERO
@@ -163,8 +172,15 @@ func _capsule_shape(radius: float, height: float) -> CapsuleShape3D:
 func _head() -> Node3D:
 	var h := Greybox.head(0.38, skin, hair)
 	_skin_meshes.append(h.get_child(0))
-	_hair_meshes.append(h.get_child(1))
+	for m: MeshInstance3D in h.get_meta("hair_meshes"):
+		_hair_meshes.append(m)
+	_head_node = h
 	return h
+
+
+func _add_tie(torso_mesh: Node3D) -> void:
+	_tie = Greybox.box(Vector3(0.09, 0.4, 0.04), Color("c0392b"), Vector3(0, 0.07, -0.3))
+	torso_mesh.add_child(_tie)
 
 
 func _build_full() -> void:
@@ -172,6 +188,7 @@ func _build_full() -> void:
 	torso_shape.size = Vector3(0.6, 0.7, 0.42)
 	var torso_mesh := Greybox.capsule(0.3, 0.95, shirt)
 	_shirt_meshes.append(torso_mesh)
+	_add_tie(torso_mesh)
 	_torso = _part(torso_shape, torso_mesh, Vector3(0, 0.95, 0), 6.0)
 
 	var head_shape := SphereShape3D.new()
@@ -184,7 +201,9 @@ func _build_full() -> void:
 		_skin_meshes.append(arm_mesh)
 		var arm := _part(_capsule_shape(0.09, 0.55), arm_mesh, Vector3(sx * 0.4, 0.98, 0), 0.8)
 		_pin(_torso, arm, Vector3(sx * 0.36, 1.24, 0))
-		var leg := _part(_capsule_shape(0.11, 0.62), Greybox.capsule(0.11, 0.62, Color("34384a")), Vector3(sx * 0.15, 0.31, 0), 1.5)
+		var leg_mesh := Greybox.capsule(0.11, 0.62, Color("34384a"))
+		leg_mesh.add_child(Greybox.box(Vector3(0.2, 0.12, 0.32), Color("f5f5f5"), Vector3(0, -0.26, -0.05)))
+		var leg := _part(_capsule_shape(0.11, 0.62), leg_mesh, Vector3(sx * 0.15, 0.31, 0), 1.5)
 		_pin(_torso, leg, Vector3(sx * 0.15, 0.6, 0))
 
 
@@ -192,6 +211,7 @@ func _build_fake() -> void:
 	var v := Node3D.new()
 	var body := Greybox.capsule(0.3, 0.95, shirt)
 	_shirt_meshes.append(body)
+	_add_tie(body)
 	v.add_child(body)
 	var h := _head()
 	h.position = Vector3(0, 0.72, 0)

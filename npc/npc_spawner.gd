@@ -182,6 +182,10 @@ func _hit(n: Npc) -> void:
 	rag.shirt = n.shirt
 	rag.skin = n.skin
 	rag.hair = n.hair
+	rag.hair_style = n.shown_style
+	rag.helmet = n.kind == Npc.Kind.COURIER
+	rag.band = n.kind == Npc.Kind.JOGGER
+	rag.tie = n.kind == Npc.Kind.OFFICE
 	rag.velocity = vel
 	rag.truck = truck
 	rag.gold = is_target

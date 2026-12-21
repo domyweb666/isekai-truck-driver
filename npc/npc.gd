@@ -13,6 +13,10 @@ var kind: Kind = Kind.RESIDENT
 var shirt := Color.WHITE
 var skin := Color.WHITE
 var hair := Color.BLACK
+## 0 短髮、1 包子頭、2 馬尾。每個節點建立時抽一次
+var hair_style := 0
+## 這次上場實際顯示的髮型（訂單角色戴帽子，一律短髮）
+var shown_style := 0
 var points := 100
 ## 訂單角色用：是哪一種（對應 Game.ORDERS）
 var order_id := 0
@@ -27,6 +31,11 @@ var _timer := 0.0
 var _dodge_dir := 1.0
 var _visual: Node3D
 var _body: MeshInstance3D
+var _head: Node3D
+var _tie: MeshInstance3D
+var _case: MeshInstance3D
+var _legs: Array[Node3D] = []
+var _arms: Array[Node3D] = []
 var _scooter: Node3D
 var _bang: Label3D
 var _marker: Label3D
@@ -37,15 +46,33 @@ var _t := randf() * 10.0
 func _ready() -> void:
 	skin = Color(SKINS[randi() % SKINS.size()])
 	hair = Color(HAIRS[randi() % HAIRS.size()])
+	hair_style = randi() % 3
 	_visual = Node3D.new()
 	add_child(_visual)
 	_body = Greybox.capsule(0.3, 0.95, shirt, Vector3(0, 0.9, 0))
 	_visual.add_child(_body)
+	# 上班族的領帶
+	_tie = Greybox.box(Vector3(0.09, 0.4, 0.04), Color("c0392b"), Vector3(0, 1.02, -0.3))
+	_visual.add_child(_tie)
+	# 手腳各掛在一個轉軸上，走路時前後擺
 	for sx: float in [-1.0, 1.0]:
-		_visual.add_child(Greybox.capsule(0.11, 0.6, Color("34384a"), Vector3(sx * 0.15, 0.3, 0)))
-	var h := Greybox.head(0.38, skin, hair)
-	h.position = Vector3(0, 1.62, 0)
-	_visual.add_child(h)
+		var leg := Node3D.new()
+		leg.position = Vector3(sx * 0.15, 0.6, 0)
+		leg.add_child(Greybox.capsule(0.11, 0.6, Color("34384a"), Vector3(0, -0.3, 0)))
+		leg.add_child(Greybox.box(Vector3(0.2, 0.12, 0.32), Color("f5f5f5"), Vector3(0, -0.55, -0.05)))
+		_visual.add_child(leg)
+		_legs.append(leg)
+		var arm := Node3D.new()
+		arm.position = Vector3(sx * 0.38, 1.24, 0)
+		arm.add_child(Greybox.capsule(0.09, 0.55, skin, Vector3(0, -0.24, 0)))
+		_visual.add_child(arm)
+		_arms.append(arm)
+	# 上班族的公事包，拿在右手
+	_case = Greybox.box(Vector3(0.12, 0.32, 0.42), Color("6b4a2e"), Vector3(0.06, -0.62, 0))
+	_arms[1].add_child(_case)
+	_head = Greybox.head(0.38, skin, hair)
+	_head.position = Vector3(0, 1.62, 0)
+	_visual.add_child(_head)
 
 	# 外送員的機車與保溫箱
 	_scooter = Node3D.new()
@@ -109,6 +136,10 @@ func prepare() -> void:
 	_visual.position = Vector3.ZERO
 	_body.material_override = Greybox.mat(shirt)
 	_scooter.visible = kind == Kind.COURIER
+	shown_style = 0 if kind == Kind.TARGET else hair_style
+	Greybox.style_head(_head, shown_style, kind == Kind.COURIER, kind == Kind.JOGGER)
+	_tie.visible = kind == Kind.OFFICE
+	_case.visible = kind == Kind.OFFICE
 	_marker.visible = kind == Kind.TARGET
 	for i in _props.size():
 		_props[i].visible = kind == Kind.TARGET and i == order_id
@@ -164,6 +195,18 @@ func tick(delta: float, truck: Truck) -> void:
 	var on_foot := kind != Kind.COURIER
 	_visual.position.y = absf(sin(_t * 11.0)) * 0.09 if moving and on_foot else 0.0
 	_visual.rotation.x = -0.35 if state == State.DODGE and on_foot else 0.0
+
+	# 手腳：走路前後擺，騎車時手往前握把手，驚嚇和撲開時手舉高
+	var swing := sin(_t * 11.0) * 0.6 if moving and on_foot else 0.0
+	var arm_pose := 0.0
+	if not on_foot:
+		arm_pose = 1.1
+	elif state != State.WALK:
+		arm_pose = 2.7
+	for i in 2:
+		var s := swing if i == 0 else -swing
+		_legs[i].rotation.x = s
+		_arms[i].rotation.x = arm_pose if arm_pose != 0.0 else -s
 
 
 func _face(dir: Vector3) -> void:

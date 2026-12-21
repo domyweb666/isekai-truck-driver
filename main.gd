@@ -11,6 +11,7 @@ extends Node3D
 ##   --ramtest         固定 2 星，只測「把警車擠去撞路邊」與「加速撞飛警車」
 ##   --shot=路徑.png    自動駕駛跑到指定秒數後存截圖並結束（搭配 --shot-at=秒數）
 ##   --cfg:名稱=數值    臨時覆蓋 GameConfig 的某個數值
+##   --lineup          每種路人各放一個在鏡頭前排成一排，搭配 --shot 檢查外觀
 ##   --safe=左,上,右,下  假裝螢幕有瀏海，四邊各縮這麼多（畫面座標），用來檢查 HUD 排版
 
 var truck: Truck
@@ -32,6 +33,7 @@ var _over_wait := 0.0
 var _shot_path := ""
 var _shot_at := 7.0
 var _safe := Vector4.ZERO
+var _lineup := false
 var _time := 0.0
 var _frames := 0
 var _slow_frames := 0
@@ -68,6 +70,10 @@ func _ready() -> void:
 			_autotest = true
 		elif a.begins_with("--shot-at="):
 			_shot_at = a.trim_prefix("--shot-at=").to_float()
+		elif a == "--lineup":
+			_lineup = true
+			_autotest = true
+			_idle = true
 		elif a.begins_with("--safe="):
 			var parts := a.trim_prefix("--safe=").split_floats(",")
 			if parts.size() == 4:
@@ -150,6 +156,30 @@ func _ready() -> void:
 	hud.police = police
 	hud.safe_override = _safe
 	add_child(hud)
+	if _lineup:
+		_build_lineup()
+
+
+## 測試用：五種路人加三種訂單角色排成一排，另外架一台鏡頭正面拍。
+func _build_lineup() -> void:
+	var shirts := ["ff8fa3", "eef0f5", "ff5a36", "2fae66", "8f5bd6", "3f7fe0", "ff7fb8"]
+	var kinds := [Npc.Kind.RESIDENT, Npc.Kind.OFFICE, Npc.Kind.JOGGER, Npc.Kind.COURIER, Npc.Kind.TARGET, Npc.Kind.TARGET, Npc.Kind.TARGET]
+	for i in kinds.size():
+		var n := Npc.new()
+		n.kind = kinds[i]
+		n.shirt = Color(shirts[i])
+		n.order_id = maxi(i - 4, 0)
+		n.move_dir = Vector3(0.5, 0, 1)
+		n.position = Vector3(-6.0 + i * 2.0, 0, -60.0)
+		add_child(n)
+		n.hair_style = i % 3
+		n.prepare()
+	var cam := Camera3D.new()
+	cam.position = Vector3(0, 2.0, -51.0)
+	cam.rotation_degrees = Vector3(-5, 0, 0)
+	cam.fov = 50.0
+	add_child(cam)
+	cam.make_current()
 
 
 func _process(delta: float) -> void:
