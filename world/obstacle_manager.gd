@@ -5,11 +5,14 @@ extends Node3D
 
 var truck: Truck
 var police: PoliceManager
+var spawner: NpcSpawner
 var pool: Pool
 var obstacles: Array[Obstacle] = []
 var stat_slowed := 0
 var stat_smashed := 0
 var stat_police_crashed := 0
+## 生成時為了不跟路人疊在一起而挪開的次數
+var stat_npc_moved := 0
 
 var _next_z := 0.0
 
@@ -36,6 +39,14 @@ func _physics_process(delta: float) -> void:
 			continue
 		if o.knocked:
 			continue
+
+		# 會動的障礙（垃圾車）開到路人身上時，把人往旁邊擠開
+		if o.speed > 0.0 and spawner:
+			var margin := cfg.npc_radius + 0.1
+			for n in spawner.npcs:
+				var ndx := n.position.x - o.position.x
+				if absf(ndx) < o.half_w + margin and absf(n.position.z - o.position.z) < o.half_l + margin:
+					n.position.x = o.position.x + (1.0 if ndx >= 0.0 else -1.0) * (o.half_w + margin)
 
 		# 卡車撞上
 		var dx := o.position.x - truck.position.x
@@ -87,3 +98,20 @@ func _spawn(z: float) -> void:
 	add_child(o)
 	o.prepare()
 	obstacles.append(o)
+	# 已經站在這裡的路人往前挪到障礙前面，免得疊在一起
+	if spawner:
+		var margin := cfg.npc_radius + 0.4
+		for n in spawner.npcs:
+			if absf(n.position.x - x) < o.half_w + margin and absf(n.position.z - z) < o.half_l + margin:
+				n.position.z = z - o.half_l - margin - 0.5
+				stat_npc_moved += 1
+
+
+## 這個位置有沒有壓在還立著的障礙上。margin = 多留的空隙。
+func overlaps(pos: Vector3, margin: float) -> bool:
+	for o in obstacles:
+		if o.knocked:
+			continue
+		if absf(pos.x - o.position.x) < o.half_w + margin and absf(pos.z - o.position.z) < o.half_l + margin:
+			return true
+	return false

@@ -7,11 +7,14 @@ const RESIDENT_SHIRTS := ["ff8fa3", "7fd1ff", "ffd166", "9be28a", "c9a0ff", "ff9
 
 var truck: Truck
 var pool: Pool
+var obstacles: ObstacleManager
 var npcs: Array[Npc] = []
 var _next_z := -45.0
 ## 卡車開過這個位置之後，才會再出下一個訂單角色
 var _target_ready_z := 0.0
 var stat_targets_spawned := 0
+## 生成時為了避開障礙而挪開的次數
+var stat_moved := 0
 
 
 func _physics_process(delta: float) -> void:
@@ -68,10 +71,25 @@ func _spawn_target(z: float) -> void:
 	n.position = Vector3(randf_range(-3.5, 3.5), 0, z)
 	n.move_dir = Vector3(0, 0, -1)
 	n.move_speed = 2.0
+	n.position.z = _clear_z(n.position)
 	add_child(n)
 	n.prepare()
 	npcs.append(n)
 	stat_targets_spawned += 1
+
+
+## 生成點壓到障礙就往前挪，回傳挪好的 z。
+func _clear_z(pos: Vector3) -> float:
+	if obstacles == null:
+		return pos.z
+	var margin := Game.cfg.npc_radius + 0.4
+	for i in 4:
+		if not obstacles.overlaps(pos, margin):
+			break
+		pos.z -= 3.5
+		if i == 0:
+			stat_moved += 1
+	return pos.z
 
 
 func _pick_kind(ramp: float) -> Npc.Kind:
@@ -136,6 +154,7 @@ func _spawn(z: float, ramp: float) -> void:
 		n.position = Vector3(side * (cfg.road_half_width + 1.8), 0.08, z)
 		n.move_dir = Vector3(0, 0, -1.0 if randf() < 0.5 else 1.0)
 		n.move_speed = 1.4
+	n.position.z = _clear_z(n.position)
 	add_child(n)
 	n.prepare()
 	npcs.append(n)

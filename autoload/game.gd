@@ -20,6 +20,8 @@ var invincible := false
 var state: State = State.PLAYING
 ## 操作方式：false = 左半螢幕拖曳，true = 左下兩顆方向鍵
 var control_buttons := false
+## 手機震動回饋
+var vibration := true
 ## 目前的訂單。order_id = -1 表示正在等下一張
 var order_id := -1
 var order_progress := 0
@@ -65,6 +67,12 @@ func _ready() -> void:
 	if f.load(SAVE_PATH) == OK:
 		best = int(f.get_value("score", "best", 0))
 		control_buttons = bool(f.get_value("settings", "buttons", false))
+		vibration = bool(f.get_value("settings", "vibration", true))
+	Events.npc_hit.connect(func(_p: Vector3, _pts: int, boosted: bool) -> void: buzz(35 if boosted else 20))
+	Events.police_down.connect(func(_p: Vector3, _pts: int) -> void: buzz(45))
+	Events.obstacle_smashed.connect(func(_p: Vector3, _pts: int) -> void: buzz(45))
+	Events.truck_slowed.connect(func() -> void: buzz(70))
+	Events.game_over.connect(func() -> void: buzz(220))
 	_order_wait = cfg.order_first_delay
 
 
@@ -74,7 +82,14 @@ func save() -> void:
 	var f := ConfigFile.new()
 	f.set_value("score", "best", best)
 	f.set_value("settings", "buttons", control_buttons)
+	f.set_value("settings", "vibration", vibration)
 	f.save(SAVE_PATH)
+
+
+## 手機震一下。電腦上與自動測試時不做事。
+func buzz(ms: int) -> void:
+	if vibration and save_enabled and OS.has_feature("mobile"):
+		Input.vibrate_handheld(ms)
 
 
 ## 重新開始一局。最高分保留。

@@ -16,6 +16,8 @@ const MENU_H := 120.0
 
 var truck: Truck
 var police: PoliceManager
+## 測試用：左、上、右、下各縮多少（畫面座標）。全 0 就問系統。
+var safe_override := Vector4.ZERO
 
 var _score: Label
 var _combo: Label
@@ -53,6 +55,7 @@ var _held := {}  # 按鈕模式：觸控編號 -> 方向
 var _stamp_tween: Tween
 var _popup_tween: Tween
 var _t := 0.0
+var _safe_bottom := 0.0
 
 
 func _ready() -> void:
@@ -120,7 +123,7 @@ func _ready() -> void:
 	_menu_title = _label("暫停", 130, Color.WHITE)
 	_menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_menu_title.reparent(_menu)
-	for i in 3:
+	for i in 4:
 		var row := _panel(Color(0.2, 0.22, 0.3, 0.95), 30, Vector2(MENU_W, MENU_H), 6)
 		row.reparent(_menu)
 		_menu_rows.append(row)
@@ -211,35 +214,59 @@ func _center_label(parent: Control, text: String, font_size: int) -> Label:
 	return l
 
 
+## 瀏海、圓角、Home 條佔掉的範圍，換算成畫面座標：左、上、右、下。
+func _safe_insets(vs: Vector2) -> Vector4:
+	if safe_override != Vector4.ZERO:
+		return safe_override
+	if not OS.has_feature("mobile"):
+		return Vector4.ZERO
+	var win := Vector2(DisplayServer.window_get_size())
+	var safe := Rect2(DisplayServer.get_display_safe_area())
+	if win.x <= 0.0 or win.y <= 0.0 or safe.size.x <= 0.0 or safe.size.y <= 0.0:
+		return Vector4.ZERO
+	var k := vs / win
+	return Vector4(
+		maxf(safe.position.x, 0.0) * k.x,
+		maxf(safe.position.y, 0.0) * k.y,
+		maxf(win.x - safe.end.x, 0.0) * k.x,
+		maxf(win.y - safe.end.y, 0.0) * k.y)
+
+
 func _layout() -> void:
 	var vs := get_viewport().get_visible_rect().size
+	var inset := _safe_insets(vs)
+	var left := inset.x + MARGIN
+	var top := inset.y
+	var right := vs.x - inset.z - MARGIN
+	var bottom := vs.y - inset.w
+	_safe_bottom = inset.w
 	_vignette.size = vs
-	_pause_btn.position = Vector2(MARGIN, MARGIN * 0.5)
-	_score.position = Vector2(MARGIN + PAUSE_SIZE + 28.0, MARGIN * 0.5)
-	_combo.position = Vector2(MARGIN + PAUSE_SIZE + 28.0, MARGIN * 0.5 + 100.0)
+	_pause_btn.position = Vector2(left, top + MARGIN * 0.5)
+	_score.position = Vector2(left + PAUSE_SIZE + 28.0, top + MARGIN * 0.5)
+	_combo.position = Vector2(left + PAUSE_SIZE + 28.0, top + MARGIN * 0.5 + 100.0)
 	_info.size = Vector2(vs.x, 40.0)
-	_info.position = Vector2(0, vs.y - 50.0)
+	_info.position = Vector2(0, bottom - 50.0)
 	_stars.size = Vector2(vs.x, 80.0)
-	_stars.position = Vector2(0, MARGIN * 0.4)
+	_stars.position = Vector2(0, top + MARGIN * 0.4)
 	_bar_bg.size = Vector2(BAR_W + 12.0, BAR_H + 12.0)
-	_bar_bg.position = Vector2((vs.x - BAR_W) * 0.5 - 6.0, 114.0)
+	_bar_bg.position = Vector2((vs.x - BAR_W) * 0.5 - 6.0, top + 114.0)
 	_bar_fill.position = _bar_bg.position + Vector2(6, 6)
 	_bar_text.size = Vector2(vs.x, 50.0)
-	_bar_text.position = Vector2(0, 160.0)
+	_bar_text.position = Vector2(0, top + 160.0)
 	_stamp.size = Vector2(vs.x, 150.0)
-	_stamp.position = Vector2(0, 230.0)
+	_stamp.position = Vector2(0, top + 230.0)
 	_stamp.pivot_offset = _stamp.size * 0.5
 	_popup.size = Vector2(vs.x, 90.0)
-	_popup.position = Vector2(0, 380.0)
-	_order.position = Vector2(vs.x - ORDER_W - MARGIN, MARGIN * 0.5)
-	_boost.position = Vector2(vs.x - BOOST_SIZE - MARGIN, vs.y - BOOST_SIZE - MARGIN)
-	_steer_left.position = Vector2(MARGIN, vs.y - STEER_SIZE - MARGIN)
-	_steer_right.position = Vector2(MARGIN + STEER_SIZE + 36.0, vs.y - STEER_SIZE - MARGIN)
+	_popup.position = Vector2(0, top + 380.0)
+	_order.position = Vector2(right - ORDER_W, top + MARGIN * 0.5)
+	_boost.position = Vector2(right - BOOST_SIZE, bottom - BOOST_SIZE - MARGIN)
+	_steer_left.position = Vector2(left, bottom - STEER_SIZE - MARGIN)
+	_steer_right.position = Vector2(left + STEER_SIZE + 36.0, bottom - STEER_SIZE - MARGIN)
 	_menu.size = vs
 	_menu_title.size = Vector2(vs.x, 180.0)
-	_menu_title.position = Vector2(0, vs.y * 0.1)
+	_menu_title.position = Vector2(0, vs.y * 0.08)
 	for i in _menu_rows.size():
-		_menu_rows[i].position = Vector2((vs.x - MENU_W) * 0.5, vs.y * 0.36 + i * (MENU_H + 30.0))
+		_menu_rows[i].position = Vector2((vs.x - MENU_W) * 0.5, vs.y * 0.3 + i * (MENU_H + 26.0))
 	_over.size = vs
 	_over_title.size = Vector2(vs.x, 200.0)
 	_over_title.position = Vector2(0, vs.y * 0.1)
@@ -253,6 +280,7 @@ func _refresh_controls() -> void:
 	_steer_left.visible = Game.control_buttons
 	_steer_right.visible = Game.control_buttons
 	_menu_labels[2].text = "操作方式：" + ("方向鍵" if Game.control_buttons else "拖曳")
+	_menu_labels[3].text = "震動：" + ("開" if Game.vibration else "關")
 	_held.clear()
 	_steer_idx = -1
 	if truck:
@@ -317,7 +345,7 @@ func _process(delta: float) -> void:
 			continue  # 已經在畫面裡看得到了
 		m.visible = true
 		var dx := car.position.x - truck.position.x
-		m.position = Vector2(vs.x * 0.5 + dx * 70.0 - 45.0, vs.y - 26.0)
+		m.position = Vector2(vs.x * 0.5 + dx * 70.0 - 45.0, vs.y - _safe_bottom - 26.0)
 		m.color = Color("ff2d2d") if fmod(_t * 4.0 + i * 0.5, 1.0) < 0.5 else Color("2d6bff")
 		m.color.a = clampf(1.2 - dz / 35.0, 0.25, 1.0)
 
@@ -353,6 +381,11 @@ func _input(event: InputEvent) -> void:
 				Game.control_buttons = not Game.control_buttons
 				Game.save()
 				_refresh_controls()
+			elif _menu_rows[3].get_global_rect().has_point(event.position):
+				Game.vibration = not Game.vibration
+				Game.save()
+				_refresh_controls()
+				Game.buzz(40)
 		return
 
 	if key in [KEY_ESCAPE, KEY_P]:

@@ -18,6 +18,7 @@ var _boost_left := 0.0
 var _cooldown_left := 0.0
 var _slow_left := 0.0
 var _visual: Node3D
+var _dust: Array[CPUParticles3D] = []
 
 
 func _ready() -> void:
@@ -59,8 +60,11 @@ func try_boost() -> bool:
 func _physics_process(delta: float) -> void:
 	var cfg := Game.cfg
 	if not Game.is_playing():
-		# 被攔下：煞車停住
+		# 被攔下：煞車停住，停下來之後輪胎不再冒煙
 		speed = move_toward(speed, 0.0, 45.0 * delta)
+		if speed < 2.0:
+			for p in _dust:
+				p.emitting = false
 		position.z -= speed * delta
 		return
 	_elapsed += delta
@@ -158,6 +162,7 @@ func _build() -> void:
 		sm.material = Greybox.mat(Color(0.93, 0.93, 0.9, 1.0), true)
 		p.mesh = sm
 		add_child(p)
+		_dust.append(p)
 
 
 func _box_mesh(size: Vector3) -> BoxMesh:

@@ -11,6 +11,7 @@ extends Node3D
 ##   --ramtest         固定 2 星，只測「把警車擠去撞路邊」與「加速撞飛警車」
 ##   --shot=路徑.png    自動駕駛跑到指定秒數後存截圖並結束（搭配 --shot-at=秒數）
 ##   --cfg:名稱=數值    臨時覆蓋 GameConfig 的某個數值
+##   --safe=左,上,右,下  假裝螢幕有瀏海，四邊各縮這麼多（畫面座標），用來檢查 HUD 排版
 
 var truck: Truck
 var spawner: NpcSpawner
@@ -30,10 +31,13 @@ var _first_frame := true
 var _over_wait := 0.0
 var _shot_path := ""
 var _shot_at := 7.0
+var _safe := Vector4.ZERO
 var _time := 0.0
 var _frames := 0
 var _slow_frames := 0
 var _reported := false
+## 卡車前方站著不動的路人壓在障礙上的幀數（應該是 0）
+var _stat_overlap := 0
 
 
 func _ready() -> void:
@@ -64,6 +68,10 @@ func _ready() -> void:
 			_autotest = true
 		elif a.begins_with("--shot-at="):
 			_shot_at = a.trim_prefix("--shot-at=").to_float()
+		elif a.begins_with("--safe="):
+			var parts := a.trim_prefix("--safe=").split_floats(",")
+			if parts.size() == 4:
+				_safe = Vector4(parts[0], parts[1], parts[2], parts[3])
 		elif a.begins_with("--cfg:"):
 			var kv := a.trim_prefix("--cfg:").split("=")
 			if kv.size() == 2:
@@ -130,6 +138,8 @@ func _ready() -> void:
 	obstacles.pool = pool
 	add_child(obstacles)
 	police.obstacles = obstacles
+	obstacles.spawner = spawner
+	spawner.obstacles = obstacles
 
 	var cam := ChaseCamera.new()
 	cam.truck = truck
@@ -138,6 +148,7 @@ func _ready() -> void:
 	var hud := Hud.new()
 	hud.truck = truck
 	hud.police = police
+	hud.safe_override = _safe
 	add_child(hud)
 
 
@@ -180,6 +191,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if not _idle:
 		_autopilot()
+	for n in spawner.npcs:
+		if n.move_speed == 0.0 and not n.passed and obstacles.overlaps(n.position, 0.0):
+			_stat_overlap += 1
 	if _soak:
 		if _time >= _soak_next:
 			_soak_next += 60.0
@@ -300,5 +314,6 @@ func _report() -> void:
 	print("AUTOTEST orders done=%d targets_spawned=%d near_miss=%d" % [Game.orders_done, spawner.stat_targets_spawned, Game.near_misses])
 	print("AUTOTEST obstacles slowed=%d smashed=%d police_crashed=%d pool created=%d reused=%d" % [
 		obstacles.stat_slowed, obstacles.stat_smashed, obstacles.stat_police_crashed, pool.created, pool.reused])
+	print("AUTOTEST overlap npc_moved=%d by_obstacle=%d still_overlapping=%d" % [spawner.stat_moved, obstacles.stat_npc_moved, _stat_overlap])
 	print("AUTOTEST frames=%d slow_frames=%d avg_fps=%.1f" % [_frames, _slow_frames, _frames / maxf(_time, 0.01)])
 	get_tree().quit()
