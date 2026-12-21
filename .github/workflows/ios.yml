@@ -43,6 +43,26 @@ jobs:
           ! grep -E "SCRIPT ERROR|Parse Error" ram.log idle.log
           grep -q "AUTOTEST mode=idle over=true" idle.log
 
+      # 有設定 Apple 的 Secrets 才簽章並上傳 TestFlight，沒有就只編未簽章版
+      - name: Check signing secrets
+        id: sign
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ -n "$KEY" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Apply team, bundle id and build number
+        if: steps.sign.outputs.on == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_TEAM_ID" && test -n "$IOS_BUNDLE_ID"
+          sed -i '' "s|^application/app_store_team_id=.*|application/app_store_team_id=\"${APPLE_TEAM_ID}\"|" export_presets.cfg
+          sed -i '' "s|^application/bundle_identifier=.*|application/bundle_identifier=\"${IOS_BUNDLE_ID}\"|" export_presets.cfg
+          sed -i '' "s|^application/version=.*|application/version=\"${GITHUB_RUN_NUMBER}\"|" export_presets.cfg
+
       - name: Export Xcode project
         run: |
           set -euo pipefail
@@ -50,7 +70,41 @@ jobs:
           "$GODOT" --headless --path . --export-release "iOS" build/ios/IsekaiTruck.ipa
           ls -la build/ios
 
+      - name: Archive, sign and upload to TestFlight
+        if: steps.sign.outputs.on == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY"
+          trap 'rm -f "$KEY"' EXIT
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          cd build/ios
+          xcodebuild -project IsekaiTruck.xcodeproj -scheme IsekaiTruck \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_IDENTITY="Apple Development" PROVISIONING_PROFILE_SPECIFIER="" \
+            "${AUTH[@]}" archive | tail -60
+          printf '%s\n' \
+            '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict>' \
+            '<key>method</key><string>app-store-connect</string>' \
+            '<key>destination</key><string>upload</string>' \
+            '<key>signingStyle</key><string>automatic</string>' \
+            "<key>teamID</key><string>${APPLE_TEAM_ID}</string>" \
+            '</dict></plist>' > "$RUNNER_TEMP/export.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/out" \
+            "${AUTH[@]}" | tail -60
+
       - name: Build unsigned app
+        if: steps.sign.outputs.on != 'true'
         run: |
           set -euo pipefail
           cd build/ios
@@ -67,12 +121,14 @@ jobs:
           ls -la IsekaiTruck-unsigned.ipa
 
       - name: Upload unsigned ipa
+        if: steps.sign.outputs.on != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: IsekaiTruck-unsigned-ipa
           path: build/ios/IsekaiTruck-unsigned.ipa
 
       - name: Upload Xcode project
+        if: steps.sign.outputs.on != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: IsekaiTruck-xcode-project
