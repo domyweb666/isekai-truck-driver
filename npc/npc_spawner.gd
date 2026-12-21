@@ -1,10 +1,12 @@
 class_name NpcSpawner
 extends Node3D
 ## 在卡車前方生成路人、判定撞擊與擦身、回收開過的人。
+## 路人密度與種類比例跟著遊戲時間變化（生成表在 GameConfig 的「生成表」群組）。
 
 const RESIDENT_SHIRTS := ["ff8fa3", "7fd1ff", "ffd166", "9be28a", "c9a0ff", "ff9f5a"]
 
 var truck: Truck
+var pool: Pool
 var npcs: Array[Npc] = []
 var _next_z := -45.0
 
@@ -13,9 +15,11 @@ func _physics_process(delta: float) -> void:
 	if truck == null or not Game.is_playing():
 		return
 	var cfg := Game.cfg
+	var ramp := Game.difficulty()
+	var gap_scale := lerpf(1.0, cfg.npc_gap_end_scale, ramp)
 	while _next_z > truck.position.z - cfg.spawn_ahead:
-		_spawn(_next_z)
-		_next_z -= randf_range(cfg.spawn_gap_min, cfg.spawn_gap_max)
+		_spawn(_next_z, ramp)
+		_next_z -= randf_range(cfg.spawn_gap_min, cfg.spawn_gap_max) * gap_scale
 
 	var reach_x := cfg.truck_half_width + cfg.npc_radius
 	for i in range(npcs.size() - 1, -1, -1):
@@ -32,14 +36,31 @@ func _physics_process(delta: float) -> void:
 			if dx < reach_x + cfg.near_miss_margin:
 				Game.add_near_miss(n.position)
 		if dz > 18.0:
-			n.queue_free()
+			pool.give("npc", n)
 			npcs.remove_at(i)
 
 
-func _spawn(z: float) -> void:
+func _pick_kind(ramp: float) -> Npc.Kind:
 	var cfg := Game.cfg
-	var n := Npc.new()
-	n.kind = (randi() % 3) as Npc.Kind
+	# 外送員與慢跑者隨時間變多
+	var w_courier := lerpf(cfg.courier_weight_start, cfg.courier_weight_end, ramp)
+	var w_jogger := lerpf(cfg.jogger_weight_start, cfg.jogger_weight_end, ramp)
+	var r := randf() * (2.0 + w_courier + w_jogger)
+	if r < w_courier:
+		return Npc.Kind.COURIER
+	if r < w_courier + w_jogger:
+		return Npc.Kind.JOGGER
+	return Npc.Kind.RESIDENT if randf() < 0.5 else Npc.Kind.OFFICE
+
+
+func _spawn(z: float, ramp: float) -> void:
+	var cfg := Game.cfg
+	var n := pool.take("npc") as Npc
+	if n == null:
+		n = Npc.new()
+	n.kind = _pick_kind(ramp)
+	n.points = 100
+	n.crossing = false
 	match n.kind:
 		Npc.Kind.RESIDENT:
 			n.shirt = Color(RESIDENT_SHIRTS[randi() % RESIDENT_SHIRTS.size()])
@@ -48,6 +69,9 @@ func _spawn(z: float) -> void:
 		Npc.Kind.JOGGER:
 			n.shirt = Color("ff5a36")
 			n.points = 150
+		Npc.Kind.COURIER:
+			n.shirt = Color("2fae66")
+			n.points = 200
 
 	var side := -1.0 if randf() < 0.5 else 1.0
 	var r := randf()
@@ -56,6 +80,12 @@ func _spawn(z: float) -> void:
 		n.position = Vector3(side * (cfg.road_half_width - 1.2), 0, z)
 		n.move_dir = Vector3(0, 0, -1.0 if randf() < 0.5 else 1.0)
 		n.move_speed = 3.5
+	elif n.kind == Npc.Kind.COURIER:
+		# 騎車快速橫越馬路
+		n.position = Vector3(-side * (cfg.road_half_width + 1.0), 0, z)
+		n.move_dir = Vector3(side, 0, 0)
+		n.move_speed = randf_range(3.0, 4.5)
+		n.crossing = true
 	elif r < 0.55:
 		# 過馬路，起點隨機落在路上某處
 		n.position = Vector3(randf_range(-cfg.road_half_width, cfg.road_half_width), 0, z)
@@ -73,6 +103,7 @@ func _spawn(z: float) -> void:
 		n.move_dir = Vector3(0, 0, -1.0 if randf() < 0.5 else 1.0)
 		n.move_speed = 1.4
 	add_child(n)
+	n.prepare()
 	npcs.append(n)
 
 
@@ -88,8 +119,12 @@ func _hit(n: Npc) -> void:
 	var side := off * cfg.launch_side + randf_range(-1.5, 1.5) + truck.lateral_velocity * 0.5
 	var vel := Vector3(side, up, -truck.speed * cfg.launch_forward_mult).limit_length(cfg.launch_max_speed)
 
-	var rag := Ragdoll.new()
-	rag.full = Game.active_ragdolls < cfg.max_full_ragdolls
+	var full := Game.active_ragdolls < cfg.max_full_ragdolls
+	var rag := pool.take("rag_full" if full else "rag_fake") as Ragdoll
+	if rag == null:
+		rag = Ragdoll.new()
+		rag.full = full
+		rag.pool = pool
 	rag.shirt = n.shirt
 	rag.skin = n.skin
 	rag.hair = n.hair
@@ -97,12 +132,14 @@ func _hit(n: Npc) -> void:
 	rag.truck = truck
 	# 生在車頭前面一點，避免一出生就卡在車身裡
 	rag.position = Vector3(n.position.x, 0.05, minf(n.position.z, truck.position.z - Truck.HALF_LENGTH - 0.45))
+	rag.reset_pose()
 	add_child(rag)
+	rag.launch()
 
 	_burst(n.position + Vector3(0, 1.2, 0))
 	Events.npc_hit.emit(n.position, pts, boosted)
 	Game.hit_stop()
-	n.queue_free()
+	pool.give("npc", n)
 
 
 func _burst(pos: Vector3) -> void:

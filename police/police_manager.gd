@@ -11,6 +11,7 @@ const BLOCK_X := 3.2       # 攔路警車是橫著停的，所以比較寬
 const BLOCK_Z := 3.8
 
 var truck: Truck
+var obstacles: ObstacleManager
 var chasers: Array[PoliceCar] = []
 var blockers: Array[PoliceCar] = []
 ## 貼身的警車數，給 HUD 與測試看
@@ -56,6 +57,16 @@ func _physics_process(delta: float) -> void:
 			car.side = side
 			slot_x = truck.position.x + side * SIDE_GAP
 			slot_z = 0.3
+
+		# 前方近距離有障礙會試著閃，但看得不遠，來不及就會撞上
+		if obstacles:
+			for o in obstacles.obstacles:
+				var o_ahead := car.position.z - o.position.z
+				var need := o.half_w + PoliceCar.HALF_WIDTH + 0.3
+				if not o.knocked and o_ahead > 0.0 and o_ahead < cfg.police_obstacle_lookahead + o.half_l \
+						and absf(car.position.x - o.position.x) < need:
+					slot_x = o.position.x + (1.0 if car.position.x >= o.position.x else -1.0) * need
+					break
 
 		# 前進速度
 		var gap := dz - slot_z  # 正值 = 還沒到位
@@ -123,6 +134,17 @@ func _spawn_chaser() -> void:
 	car.speed = truck.speed
 	add_child(car)
 	chasers.append(car)
+
+
+## 給其他系統用（例如警車撞上障礙）
+func knock_out(car: PoliceCar, side: float, reward: bool) -> void:
+	var i := chasers.find(car)
+	if i < 0:
+		return
+	chasers.remove_at(i)
+	car.wreck(side, car.speed)
+	Game.add_police_down(car.position, reward)
+	_respawn_wait = Game.cfg.police_respawn_delay
 
 
 func _wreck(car: PoliceCar, side: float, reward: bool) -> void:

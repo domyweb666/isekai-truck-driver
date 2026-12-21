@@ -2,6 +2,9 @@ class_name Ragdoll
 extends Node3D
 ## 被撞後的布娃娃。灰盒版用剛體加關節，之後換成骨架模型時改用 PhysicalBoneSimulator3D。
 ## full = false 時是「假彈飛」：整個人一顆剛體，給超過上限的遠處角色用。
+##
+## 會被物件池重複使用，流程是：
+##   reset_pose()（還沒進場景樹時把各部位擺回站姿）→ add_child → launch()
 
 const LAYER := 4          # 第 3 層：布娃娃
 const MASK := 1 | 2 | 16  # 地面、卡車、障礙。布娃娃彼此不碰撞
@@ -12,29 +15,68 @@ var hair := Color("3a2a20")
 var velocity := Vector3.ZERO
 var full := true
 var truck: Truck
+var pool: Pool
 
 var _bodies: Array[RigidBody3D] = []
 var _visuals: Array[Node3D] = []
+var _rest: Array[Transform3D] = []
+var _shirt_meshes: Array[MeshInstance3D] = []
+var _skin_meshes: Array[MeshInstance3D] = []
+var _hair_meshes: Array[MeshInstance3D] = []
 var _torso: RigidBody3D
 var _age := 0.0
 var _sucking := false
 var _suck_t := 0.0
+var _done := true
 var _portal: Portal
 
 
 func _ready() -> void:
 	if full:
 		_build_full()
-		Game.active_ragdolls += 1
-		Game.stat_peak_ragdolls = maxi(Game.stat_peak_ragdolls, Game.active_ragdolls)
 	else:
 		_build_fake()
 	for b in _bodies:
+		_rest.append(b.transform)
+
+
+func pool_key() -> String:
+	return "rag_full" if full else "rag_fake"
+
+
+## 進場景樹之前呼叫。新建的節點還沒有部位，這裡不會做任何事。
+func reset_pose() -> void:
+	for i in _bodies.size():
+		_bodies[i].freeze = false
+		_bodies[i].transform = _rest[i]
+		_visuals[i].scale = Vector3.ONE
+
+
+## 進場景樹之後呼叫：上色、給初速、開始計時。
+func launch() -> void:
+	_age = 0.0
+	_sucking = false
+	_suck_t = 0.0
+	_done = false
+	_portal = null
+	for m in _shirt_meshes:
+		m.material_override = Greybox.mat(shirt)
+	for m in _skin_meshes:
+		m.material_override = Greybox.mat(skin)
+	for m in _hair_meshes:
+		m.material_override = Greybox.mat(hair)
+	for b in _bodies:
 		b.linear_velocity = velocity + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))
+		b.angular_velocity = Vector3.ZERO
 	_torso.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-4, 4), randf_range(-9, 9))
+	if full:
+		Game.active_ragdolls += 1
+		Game.stat_peak_ragdolls = maxi(Game.stat_peak_ragdolls, Game.active_ragdolls)
 
 
 func _physics_process(delta: float) -> void:
+	if _done:
+		return
 	_age += delta
 	if _sucking:
 		_suck_t += delta / Game.cfg.suck_time
@@ -68,10 +110,14 @@ func _start_suck() -> void:
 
 
 func _finish() -> void:
+	_done = true
 	if full:
 		Game.active_ragdolls -= 1
 	Events.isekai_done.emit(_torso.global_position)
-	queue_free()
+	if pool:
+		pool.give(pool_key(), self)
+	else:
+		queue_free()
 
 
 func _part(shape: Shape3D, visual: Node3D, pos: Vector3, mass: float) -> RigidBody3D:
@@ -110,18 +156,29 @@ func _capsule_shape(radius: float, height: float) -> CapsuleShape3D:
 	return s
 
 
+func _head() -> Node3D:
+	var h := Greybox.head(0.38, skin, hair)
+	_skin_meshes.append(h.get_child(0))
+	_hair_meshes.append(h.get_child(1))
+	return h
+
+
 func _build_full() -> void:
 	var torso_shape := BoxShape3D.new()
 	torso_shape.size = Vector3(0.6, 0.7, 0.42)
-	_torso = _part(torso_shape, Greybox.capsule(0.3, 0.95, shirt), Vector3(0, 0.95, 0), 6.0)
+	var torso_mesh := Greybox.capsule(0.3, 0.95, shirt)
+	_shirt_meshes.append(torso_mesh)
+	_torso = _part(torso_shape, torso_mesh, Vector3(0, 0.95, 0), 6.0)
 
 	var head_shape := SphereShape3D.new()
 	head_shape.radius = 0.38
-	var head := _part(head_shape, Greybox.head(0.38, skin, hair), Vector3(0, 1.66, 0), 2.0)
+	var head := _part(head_shape, _head(), Vector3(0, 1.66, 0), 2.0)
 	_pin(_torso, head, Vector3(0, 1.3, 0))
 
 	for sx: float in [-1.0, 1.0]:
-		var arm := _part(_capsule_shape(0.09, 0.55), Greybox.capsule(0.09, 0.55, skin), Vector3(sx * 0.4, 0.98, 0), 0.8)
+		var arm_mesh := Greybox.capsule(0.09, 0.55, skin)
+		_skin_meshes.append(arm_mesh)
+		var arm := _part(_capsule_shape(0.09, 0.55), arm_mesh, Vector3(sx * 0.4, 0.98, 0), 0.8)
 		_pin(_torso, arm, Vector3(sx * 0.36, 1.24, 0))
 		var leg := _part(_capsule_shape(0.11, 0.62), Greybox.capsule(0.11, 0.62, Color("34384a")), Vector3(sx * 0.15, 0.31, 0), 1.5)
 		_pin(_torso, leg, Vector3(sx * 0.15, 0.6, 0))
@@ -129,8 +186,10 @@ func _build_full() -> void:
 
 func _build_fake() -> void:
 	var v := Node3D.new()
-	v.add_child(Greybox.capsule(0.3, 0.95, shirt))
-	var h := Greybox.head(0.38, skin, hair)
+	var body := Greybox.capsule(0.3, 0.95, shirt)
+	_shirt_meshes.append(body)
+	v.add_child(body)
+	var h := _head()
 	h.position = Vector3(0, 0.72, 0)
 	v.add_child(h)
 	for sx: float in [-1.0, 1.0]:

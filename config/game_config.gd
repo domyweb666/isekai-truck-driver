@@ -87,6 +87,8 @@ extends Resource
 @export var police_lateral_speed := 6.0
 @export var police_spawn_behind := 32.0
 @export var police_respawn_delay := 4.0
+## 警車往前看多遠會閃障礙。越小越容易被玩家帶去撞
+@export var police_obstacle_lookahead := 7.0
 ## 4 星起前方出現攔路警車的間隔秒數
 @export var blocker_interval_4 := 7.0
 @export var blocker_interval_5 := 5.0
@@ -103,3 +105,24 @@ extends Resource
 ## 撞到攔路警車後的車速倍率與回復秒數
 @export var slow_factor := 0.6
 @export var slow_time := 1.5
+
+@export_group("生成表")
+## 難度從開局爬到最高要幾秒。路人密度、障礙密度、種類比例都跟這個走
+@export var difficulty_ramp_time := 90.0
+## 難度最高時，路人間距是開局的幾倍（越小越密）
+@export var npc_gap_end_scale := 0.65
+## 種類權重。一般居民與上班族固定各 1
+@export var jogger_weight_start := 0.5
+@export var jogger_weight_end := 1.0
+@export var courier_weight_start := 0.0
+@export var courier_weight_end := 0.9
+
+@export_group("障礙")
+## 開局這段距離內不放障礙
+@export var obstacle_free_distance := 110.0
+## 障礙平均間距：開局與難度最高時
+@export var obstacle_gap_start := 60.0
+@export var obstacle_gap_end := 34.0
+@export var garbage_truck_speed := 9.0
+## 加速撞飛障礙的分數
+@export var obstacle_points := 100

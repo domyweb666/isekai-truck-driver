@@ -1,9 +1,10 @@
 class_name Npc
 extends Node3D
 ## 路人。平常走路，卡車逼近時先驚嚇、再往旁邊撲。
+## 會被物件池重複使用：外觀只建一次，每次上場前呼叫 prepare()。
 
 enum State { WALK, ALERT, DODGE }
-enum Kind { RESIDENT, OFFICE, JOGGER }
+enum Kind { RESIDENT, OFFICE, JOGGER, COURIER }
 
 const SKINS := ["f2c9a0", "e0ac7e", "c98d62", "f7d7b8"]
 const HAIRS := ["3a2a20", "1f1f24", "8a5a2b", "d9b25a", "b5452f"]
@@ -23,6 +24,8 @@ var passed := false
 var _timer := 0.0
 var _dodge_dir := 1.0
 var _visual: Node3D
+var _body: MeshInstance3D
+var _scooter: Node3D
 var _bang: Label3D
 var _t := randf() * 10.0
 
@@ -32,12 +35,23 @@ func _ready() -> void:
 	hair = Color(HAIRS[randi() % HAIRS.size()])
 	_visual = Node3D.new()
 	add_child(_visual)
-	_visual.add_child(Greybox.capsule(0.3, 0.95, shirt, Vector3(0, 0.9, 0)))
+	_body = Greybox.capsule(0.3, 0.95, shirt, Vector3(0, 0.9, 0))
+	_visual.add_child(_body)
 	for sx: float in [-1.0, 1.0]:
 		_visual.add_child(Greybox.capsule(0.11, 0.6, Color("34384a"), Vector3(sx * 0.15, 0.3, 0)))
 	var h := Greybox.head(0.38, skin, hair)
 	h.position = Vector3(0, 1.62, 0)
 	_visual.add_child(h)
+
+	# 外送員的機車與保溫箱
+	_scooter = Node3D.new()
+	_scooter.add_child(Greybox.box(Vector3(0.35, 0.35, 1.5), Color("e8483a"), Vector3(0, 0.4, 0)))
+	_scooter.add_child(Greybox.box(Vector3(0.55, 0.5, 0.5), Color("2fae66"), Vector3(0, 0.95, 0.6)))
+	for z: float in [-0.6, 0.6]:
+		var w := Greybox.cylinder(0.24, 0.12, Color("1a1a1a"), Vector3(0, 0.24, z))
+		w.rotation.z = PI / 2.0
+		_scooter.add_child(w)
+	_visual.add_child(_scooter)
 
 	_bang = Label3D.new()
 	_bang.text = "!!"
@@ -48,8 +62,20 @@ func _ready() -> void:
 	_bang.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_bang.no_depth_test = true
 	_bang.position = Vector3(0.35, 2.4, 0)
-	_bang.visible = false
 	add_child(_bang)
+
+
+## 每次上場前呼叫（要在 add_child 之後）。把上一輪留下的狀態清乾淨。
+func prepare() -> void:
+	state = State.WALK
+	passed = false
+	_timer = 0.0
+	_bang.visible = false
+	_visual.scale = Vector3.ONE
+	_visual.rotation = Vector3.ZERO
+	_visual.position = Vector3.ZERO
+	_body.material_override = Greybox.mat(shirt)
+	_scooter.visible = kind == Kind.COURIER
 	_face(move_dir)
 
 
@@ -93,8 +119,9 @@ func tick(delta: float, truck: Truck) -> void:
 				move_speed = 0.0
 				_bang.visible = false
 
-	_visual.position.y = absf(sin(_t * 11.0)) * 0.09 if moving else 0.0
-	_visual.rotation.x = -0.35 if state == State.DODGE else 0.0
+	var on_foot := kind != Kind.COURIER
+	_visual.position.y = absf(sin(_t * 11.0)) * 0.09 if moving and on_foot else 0.0
+	_visual.rotation.x = -0.35 if state == State.DODGE and on_foot else 0.0
 
 
 func _face(dir: Vector3) -> void:

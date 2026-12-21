@@ -3,6 +3,8 @@ extends Node3D
 ## 測試用參數（放在 -- 後面）：
 ##   --autotest        自動駕駛：撞人、被貼上就加速、閃攔路警車。結束或 150 秒後印統計
 ##   --idle            完全不操作，看多久被抓
+##   --soak            自動駕駛連開 10 分鐘（不會被抓），每分鐘印記憶體與節點數。
+##                     搭配引擎參數 --fixed-fps 60 可以用比實際快很多的速度跑完
 ##   --ramtest         固定 2 星，只測「把警車擠去撞路邊」與「加速撞飛警車」
 ##   --shot=路徑.png    自動駕駛跑到指定秒數後存截圖並結束（搭配 --shot-at=秒數）
 ##   --cfg:名稱=數值    臨時覆蓋 GameConfig 的某個數值
@@ -10,11 +12,15 @@ extends Node3D
 var truck: Truck
 var spawner: NpcSpawner
 var police: PoliceManager
+var obstacles: ObstacleManager
+var pool: Pool
 
 var _ground: StaticBody3D
 var _autotest := false
 var _idle := false
 var _ramtest := false
+var _soak := false
+var _soak_next := 0.0
 var _shot_path := ""
 var _shot_at := 7.0
 var _time := 0.0
@@ -30,6 +36,10 @@ func _ready() -> void:
 		elif a == "--idle":
 			_autotest = true
 			_idle = true
+		elif a == "--soak":
+			_autotest = true
+			_soak = true
+			Game.invincible = true
 		elif a == "--ramtest":
 			_autotest = true
 			_ramtest = true
@@ -86,13 +96,24 @@ func _ready() -> void:
 	road.truck = truck
 	add_child(road)
 
+	pool = Pool.new()
+	add_child(pool)
+
 	spawner = NpcSpawner.new()
 	spawner.truck = truck
+	spawner.pool = pool
 	add_child(spawner)
 
 	police = PoliceManager.new()
 	police.truck = truck
 	add_child(police)
+
+	obstacles = ObstacleManager.new()
+	obstacles.truck = truck
+	obstacles.police = police
+	obstacles.pool = pool
+	add_child(obstacles)
+	police.obstacles = obstacles
 
 	var cam := ChaseCamera.new()
 	cam.truck = truck
@@ -126,6 +147,19 @@ func _physics_process(delta: float) -> void:
 		return
 	if not _idle:
 		_autopilot()
+	if _soak:
+		if _time >= _soak_next:
+			_soak_next += 60.0
+			print("SOAK t=%d mem=%.1fMB nodes=%d orphans=%d objects=%d pool_idle=%d created=%d reused=%d hits=%d z=%.0f" % [
+				int(_time), OS.get_static_memory_usage() / 1048576.0,
+				Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+				Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
+				Performance.get_monitor(Performance.OBJECT_COUNT),
+				pool.idle_count(), pool.created, pool.reused, Game.hits, truck.position.z])
+		if _time > 601.0:
+			_reported = true
+			_report()
+		return
 	if _shot_path != "":
 		if _time >= _shot_at:
 			_reported = true
@@ -161,6 +195,21 @@ func _autopilot() -> void:
 					truck.target_x = b.position.x + dir * 4.2
 				if Game.bust > 0.3:
 					truck.try_boost()
+				return
+
+	# 1b. 前方有障礙就閃（加速中可以直接撞飛，不用閃）
+	if not truck.is_boosting():
+		for o in obstacles.obstacles:
+			if o.knocked:
+				continue
+			var ahead := truck.position.z - o.position.z
+			var need := o.half_w + cfg.truck_half_width + 0.5
+			var dx := truck.position.x - o.position.x
+			if ahead > 0.0 and ahead < 32.0 and absf(dx) < need:
+				var dir := signf(dx) if absf(dx) > 0.2 else (1.0 if o.position.x < 0.0 else -1.0)
+				if absf(o.position.x + dir * need) > limit:
+					dir = -dir
+				truck.target_x = o.position.x + dir * (need + 0.3)
 				return
 
 	# 2. 旁邊有警車：不加速，直接把它往路邊擠
@@ -212,5 +261,7 @@ func _report() -> void:
 		Game.wanted, Game.wanted_level, Game.stat_peak_level, Game.police_downed, police.stat_rammed, police.stat_shoved, police.chasers.size()])
 	print("AUTOTEST ragdoll min_y=%.2f max_dist=%.1f bad_values=%d peak_full=%d" % [
 		Game.stat_min_y, Game.stat_max_dist, Game.stat_bad_values, Game.stat_peak_ragdolls])
+	print("AUTOTEST obstacles slowed=%d smashed=%d police_crashed=%d pool created=%d reused=%d" % [
+		obstacles.stat_slowed, obstacles.stat_smashed, obstacles.stat_police_crashed, pool.created, pool.reused])
 	print("AUTOTEST frames=%d slow_frames=%d avg_fps=%.1f" % [_frames, _slow_frames, _frames / maxf(_time, 0.01)])
 	get_tree().quit()

@@ -1,0 +1,89 @@
+class_name ObstacleManager
+extends Node3D
+## 障礙的生成、回收，以及跟卡車、警車的碰撞。
+## 一排只放一個障礙，所以永遠有路可以閃。
+
+var truck: Truck
+var police: PoliceManager
+var pool: Pool
+var obstacles: Array[Obstacle] = []
+var stat_slowed := 0
+var stat_smashed := 0
+var stat_police_crashed := 0
+
+var _next_z := 0.0
+
+
+func _ready() -> void:
+	# 開局這段距離內不放障礙，讓新玩家先撞到人
+	_next_z = -Game.cfg.obstacle_free_distance
+
+
+func _physics_process(delta: float) -> void:
+	if truck == null or not Game.is_playing():
+		return
+	var cfg := Game.cfg
+	var gap := lerpf(cfg.obstacle_gap_start, cfg.obstacle_gap_end, Game.difficulty())
+	while _next_z > truck.position.z - cfg.spawn_ahead:
+		_spawn(_next_z)
+		_next_z -= gap * randf_range(0.7, 1.3)
+
+	for i in range(obstacles.size() - 1, -1, -1):
+		var o := obstacles[i]
+		if o.tick(delta) or o.position.z > truck.position.z + 20.0:
+			pool.give("obstacle", o)
+			obstacles.remove_at(i)
+			continue
+		if o.knocked:
+			continue
+
+		# 卡車撞上
+		var dx := o.position.x - truck.position.x
+		var dz := o.position.z - truck.position.z
+		if absf(dx) < o.half_w + cfg.truck_half_width and absf(dz) < o.half_l + Truck.HALF_LENGTH:
+			var side := signf(dx) if absf(dx) > 0.05 else (1.0 if randf() < 0.5 else -1.0)
+			if truck.is_boosting():
+				# 加速中：直接撞飛，不掉速
+				o.knock(side, truck.speed, true)
+				Game.add_bonus(cfg.obstacle_points)
+				Events.obstacle_smashed.emit(o.position, cfg.obstacle_points)
+				stat_smashed += 1
+			else:
+				o.knock(side, truck.speed * 0.6, false)
+				truck.slow()
+				stat_slowed += 1
+			continue
+
+		# 警車撞上：警車出局
+		if police == null:
+			continue
+		for car in police.chasers:
+			var cdx := o.position.x - car.position.x
+			var cdz := o.position.z - car.position.z
+			if absf(cdx) < o.half_w + PoliceCar.HALF_WIDTH and absf(cdz) < o.half_l + PoliceCar.HALF_LENGTH:
+				police.knock_out(car, -signf(cdx) if absf(cdx) > 0.05 else 1.0, true)
+				o.knock(signf(cdx) if absf(cdx) > 0.05 else -1.0, car.speed * 0.5, false)
+				stat_police_crashed += 1
+				break
+
+
+func _spawn(z: float) -> void:
+	var cfg := Game.cfg
+	var o := pool.take("obstacle") as Obstacle
+	if o == null:
+		o = Obstacle.new()
+	var r := randf()
+	var x := 0.0
+	if r < 0.5:
+		o.kind = Obstacle.Kind.PARKED_CAR
+		x = (-1.0 if randf() < 0.5 else 1.0) * (cfg.road_half_width - 1.1)
+	elif r < 0.85:
+		o.kind = Obstacle.Kind.BARRIER
+		x = [-3.0, 0.0, 3.0][randi() % 3]
+	else:
+		o.kind = Obstacle.Kind.GARBAGE_TRUCK
+		x = -1.5 if randf() < 0.5 else 1.5
+	o.position = Vector3(x, 0, z)
+	add_child(o)
+	o.prepare()
+	obstacles.append(o)

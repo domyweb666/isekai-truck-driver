@@ -11,3 +11,4 @@ signal wanted_level_changed(level: int)
 signal police_down(pos: Vector3, points: int)
 signal truck_slowed
 signal game_over
+signal obstacle_smashed(pos: Vector3, points: int)

@@ -9,6 +9,8 @@ var cfg: GameConfig = load("res://config/game_config.tres")
 
 ## 自動測試時關掉，免得測試分數蓋掉玩家的最高紀錄
 var save_enabled := true
+## 長時間測試用：攔截條不會滿
+var invincible := false
 var state: State = State.PLAYING
 var run_time := 0.0
 var score := 0
@@ -69,6 +71,16 @@ func reset() -> void:
 func restart() -> void:
 	reset()
 	get_tree().reload_current_scene()
+
+
+## 0 到 1：這一局的難度進度，跟著時間走
+func difficulty() -> float:
+	return clampf(run_time / cfg.difficulty_ramp_time, 0.0, 1.0)
+
+
+func add_bonus(points: int) -> void:
+	score += points
+	Events.score_changed.emit(score, combo)
 
 
 func is_playing() -> bool:
@@ -147,7 +159,7 @@ func update_bust(near: int, delta: float) -> void:
 		bust += cfg.bust_rate_one * delta
 	else:
 		bust -= cfg.bust_decay * delta
-	bust = clampf(bust, 0.0, 1.0)
+	bust = clampf(bust, 0.0, 0.9 if invincible else 1.0)
 	if bust >= 1.0:
 		_end_run()
 
