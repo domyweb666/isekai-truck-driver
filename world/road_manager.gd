@@ -5,7 +5,6 @@ extends Node3D
 const SEG_LEN := 40.0
 const SEG_COUNT := 9
 const HOUSE_COLORS := ["f6e3b4", "f2b8a0", "b9d8e8", "d8c2e6", "f4f0e6", "c9e2b8"]
-const ROOF_COLORS := ["7a5a4a", "5c6b7a", "a04e3e", "4f5d50"]
 
 var truck: Truck
 var _segments: Array[Node3D] = []
@@ -61,13 +60,10 @@ func _build_segment(index: int) -> Node3D:
 			var h := rng.randf_range(3.5, 5.0)
 			var x := sx * (cfg.road_half_width + 10.0 + rng.randf_range(0.0, 2.0))
 			var wall := Color(HOUSE_COLORS[rng.randi() % HOUSE_COLORS.size()])
-			var roof := Color(ROOF_COLORS[rng.randi() % ROOF_COLORS.size()])
-			seg.add_child(Greybox.box(Vector3(w, h, 8.0), wall, Vector3(x, h * 0.5, z)))
-			var pm := PrismMesh.new()
-			pm.size = Vector3(w + 0.8, 2.4, 8.8)
-			seg.add_child(Greybox.mesh(pm, roof, Vector3(x, h + 1.2, z)))
-			# 門
-			seg.add_child(Greybox.box(Vector3(0.1, 2.0, 1.1), Color("6b4a3a"), Vector3(x - sx * (w * 0.5 + 0.02), 1.0, z)))
+			# 門朝馬路。染色只染一半，保持低彩度
+			var house := Models.make(Models.HOUSE, Vector3(w, h + 2.4, 8.0), 90.0 + sx * 90.0, Color.WHITE.lerp(wall, 0.6))
+			house.position = Vector3(x, 0, z)
+			seg.add_child(house)
 		for t in 3:
 			var tz := -SEG_LEN * 0.5 + 6.0 + t * 13.0 + rng.randf_range(-2.0, 2.0)
 			var tx := sx * (cfg.road_half_width + 5.2 + rng.randf_range(0.0, 1.0))

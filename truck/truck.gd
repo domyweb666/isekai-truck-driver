@@ -3,6 +3,8 @@ extends AnimatableBody3D
 ## 卡車。自己算位移，不用車輛物理。往 -Z 前進。
 
 const HALF_LENGTH := 2.8
+## 模型要轉幾度車頭才朝 -Z
+const TRUCK_YAW := 180.0
 
 var speed := 0.0
 ## 不含加速與掉速的基礎車速，警車的極速以這個為準
@@ -118,27 +120,7 @@ func _build() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	var white := Color("f4f4f0")
-	var yellow := Color("f2c230")
-	var dark := Color("2b2b30")
-	# 貨廂
-	_visual.add_child(Greybox.box(Vector3(2.2, 2.3, 4.0), white, Vector3(0, 1.85, 0.8)))
-	# 底盤
-	_visual.add_child(Greybox.box(Vector3(2.1, 0.35, 5.4), yellow, Vector3(0, 0.55, 0)))
-	# 車頭
-	_visual.add_child(Greybox.box(Vector3(2.1, 1.6, 1.5), white, Vector3(0, 1.5, -2.0)))
-	_visual.add_child(Greybox.box(Vector3(1.9, 0.7, 0.05), Color("7fc8f0"), Vector3(0, 1.85, -2.76)))
-	# 車尾熊頭標誌的位置先放一塊色塊
-	_visual.add_child(Greybox.box(Vector3(0.6, 0.6, 0.04), Color("c98a4b"), Vector3(0, 1.9, 2.81)))
-	# 尾燈
-	for sx: float in [-1.0, 1.0]:
-		_visual.add_child(Greybox.mesh(_box_mesh(Vector3(0.35, 0.2, 0.05)), Color("ff3b30"), Vector3(sx * 0.8, 0.62, 2.71), true))
-	# 輪子
-	for sx: float in [-1.0, 1.0]:
-		for z: float in [-1.9, 1.7]:
-			var w := Greybox.cylinder(0.45, 0.35, dark, Vector3(sx * 1.05, 0.45, z))
-			w.rotation.z = PI / 2.0
-			_visual.add_child(w)
+	_visual.add_child(Models.make(Models.TRUCK, Vector3(2.4, 3.0, 5.0), TRUCK_YAW))
 
 	# 輪胎煙塵
 	for sx: float in [-1.0, 1.0]:
@@ -164,8 +146,3 @@ func _build() -> void:
 		add_child(p)
 		_dust.append(p)
 
-
-func _box_mesh(size: Vector3) -> BoxMesh:
-	var m := BoxMesh.new()
-	m.size = size
-	return m

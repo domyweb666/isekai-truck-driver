@@ -6,6 +6,8 @@ enum Mode { CHASE, BLOCK, WRECK }
 
 const HALF_LENGTH := 2.3
 const HALF_WIDTH := 1.0
+## 模型要轉幾度車頭才朝 -Z
+const MODEL_YAW := 90.0
 
 var mode: Mode = Mode.CHASE
 var speed := 0.0
@@ -22,17 +24,8 @@ var _wreck_spin := Vector3.ZERO
 
 
 func _ready() -> void:
-	var white := Color("f5f5f5")
-	var black := Color("23252b")
-	add_child(Greybox.box(Vector3(2.0, 0.75, 4.6), white, Vector3(0, 0.7, 0)))
-	add_child(Greybox.box(Vector3(2.02, 0.4, 1.9), black, Vector3(0, 0.62, 0)))
-	add_child(Greybox.box(Vector3(1.8, 0.65, 2.3), black, Vector3(0, 1.35, 0.2)))
-	add_child(Greybox.box(Vector3(1.82, 0.4, 2.0), Color("9fd8f5"), Vector3(0, 1.38, 0.2)))
-	for sx: float in [-1.0, 1.0]:
-		for z: float in [-1.5, 1.5]:
-			var w := Greybox.cylinder(0.38, 0.3, Color("1a1a1a"), Vector3(sx * 0.95, 0.38, z))
-			w.rotation.z = PI / 2.0
-			add_child(w)
+	add_child(Models.make(Models.POLICE_CAR, Vector3(2.1, 2.0, 4.4), MODEL_YAW))
+	# 模型上的警燈不會亮，疊兩塊會發光的方塊輪流閃
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.6, 0.25, 0.4)
 	_red = Greybox.mesh(bm, Color("ff2d2d"), Vector3(-0.4, 1.82, 0.2), true)
