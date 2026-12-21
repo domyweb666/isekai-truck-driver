@@ -64,3 +64,42 @@ extends Resource
 @export_group("分數")
 @export var combo_window := 3.0
 @export var combo_max := 5
+
+@export_group("通緝")
+## 通緝值到這裡出現第一台警車（1 星），之後 25 / 50 / 75 / 100 各升一星
+@export var wanted_first := 8.0
+@export var wanted_per_hit := 0.6
+@export var wanted_per_second := 0.7
+## 幾秒沒撞人，通緝值開始退
+@export var wanted_decay_delay := 15.0
+@export var wanted_decay := 1.0
+@export var wanted_per_police := 12.0
+@export var police_points := 300
+
+@export_group("警車")
+## 各星級的追逐警車數量（索引 0 = 沒被通緝）
+@export var police_count: PackedInt32Array = [0, 1, 1, 2, 2, 3]
+## 各星級的警車極速，相對卡車當下的基礎速度
+@export var police_speed: PackedFloat32Array = [0.0, 0.95, 1.10, 1.13, 1.16, 1.20]
+## 落後超過這個距離時，警車額外加速追上來
+@export var police_catchup_distance := 12.0
+@export var police_catchup_bonus := 6.0
+@export var police_lateral_speed := 6.0
+@export var police_spawn_behind := 32.0
+@export var police_respawn_delay := 4.0
+## 4 星起前方出現攔路警車的間隔秒數
+@export var blocker_interval_4 := 7.0
+@export var blocker_interval_5 := 5.0
+## 攔路警車的車速，相對卡車
+@export var blocker_speed_ratio := 0.55
+@export var blocker_track_speed := 3.0
+
+@export_group("攔截")
+## 警車離卡車車身多近算貼身
+@export var bust_range := 1.5
+@export var bust_rate_one := 0.25
+@export var bust_rate_multi := 0.30
+@export var bust_decay := 0.2
+## 撞到攔路警車後的車速倍率與回復秒數
+@export var slow_factor := 0.6
+@export var slow_time := 1.5

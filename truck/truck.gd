@@ -5,6 +5,8 @@ extends AnimatableBody3D
 const HALF_LENGTH := 2.8
 
 var speed := 0.0
+## 不含加速與掉速的基礎車速，警車的極速以這個為準
+var base_speed := 0.0
 ## 玩家想要卡車去的橫向位置。觸控和鍵盤都只改這個值。
 var target_x := 0.0
 var lateral_velocity := 0.0
@@ -12,6 +14,7 @@ var lateral_velocity := 0.0
 var _elapsed := 0.0
 var _boost_left := 0.0
 var _cooldown_left := 0.0
+var _slow_left := 0.0
 var _visual: Node3D
 
 
@@ -35,7 +38,15 @@ func cooldown_left() -> float:
 	return _cooldown_left
 
 
+## 撞到攔路的東西，掉速一小段時間
+func slow() -> void:
+	_slow_left = Game.cfg.slow_time
+	Events.truck_slowed.emit()
+
+
 func try_boost() -> bool:
+	if not Game.is_playing():
+		return false
 	if _boost_left > 0.0 or _cooldown_left > 0.0:
 		return false
 	_boost_left = Game.cfg.boost_duration
@@ -45,6 +56,11 @@ func try_boost() -> bool:
 
 func _physics_process(delta: float) -> void:
 	var cfg := Game.cfg
+	if not Game.is_playing():
+		# 被攔下：煞車停住
+		speed = move_toward(speed, 0.0, 45.0 * delta)
+		position.z -= speed * delta
+		return
 	_elapsed += delta
 
 	if _boost_left > 0.0:
@@ -55,8 +71,11 @@ func _physics_process(delta: float) -> void:
 	elif _cooldown_left > 0.0:
 		_cooldown_left -= delta
 
-	var base := lerpf(cfg.start_speed, cfg.max_speed, clampf(_elapsed / cfg.time_to_max_speed, 0.0, 1.0))
-	speed = base * (cfg.boost_mult if is_boosting() else 1.0)
+	base_speed = lerpf(cfg.start_speed, cfg.max_speed, clampf(_elapsed / cfg.time_to_max_speed, 0.0, 1.0))
+	speed = base_speed * (cfg.boost_mult if is_boosting() else 1.0)
+	if _slow_left > 0.0:
+		_slow_left -= delta
+		speed *= lerpf(1.0, cfg.slow_factor, clampf(_slow_left / cfg.slow_time, 0.0, 1.0))
 
 	# 鍵盤（電腦測試用）
 	var axis := Input.get_axis("ui_left", "ui_right")

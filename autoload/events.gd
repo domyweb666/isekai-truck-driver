@@ -7,3 +7,7 @@ signal near_miss(pos: Vector3, points: int)
 signal score_changed(score: int, combo: int)
 signal boost_started
 signal boost_ended
+signal wanted_level_changed(level: int)
+signal police_down(pos: Vector3, points: int)
+signal truck_slowed
+signal game_over

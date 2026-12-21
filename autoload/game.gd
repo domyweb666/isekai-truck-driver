@@ -1,27 +1,78 @@
 extends Node
-## 一局的狀態：分數、連擊、布娃娃數量，以及測試用統計。
+## 一局的狀態：分數、連擊、通緝、攔截條，以及測試用統計。
+
+enum State { PLAYING, OVER }
+
+const SAVE_PATH := "user://save.cfg"
 
 var cfg: GameConfig = load("res://config/game_config.tres")
 
+## 自動測試時關掉，免得測試分數蓋掉玩家的最高紀錄
+var save_enabled := true
+var state: State = State.PLAYING
+var run_time := 0.0
 var score := 0
+var best := 0
 var combo := 0
 var hits := 0
 var isekai_count := 0
 var near_misses := 0
+var police_downed := 0
 var active_ragdolls := 0
+
+## 0 到 100
+var wanted := 0.0
+## 0 到 5 星
+var wanted_level := 0
+## 0 到 1，滿了就結束
+var bust := 0.0
 
 # 測試統計
 var stat_min_y := 99.0
 var stat_max_dist := 0.0
 var stat_bad_values := 0
 var stat_peak_ragdolls := 0
+var stat_peak_level := 0
 
 var _combo_left := 0.0
+var _since_hit := 0.0
 var _stopping := false
 
 
 func _ready() -> void:
 	Events.isekai_done.connect(func(_p: Vector3) -> void: isekai_count += 1)
+	var f := ConfigFile.new()
+	if f.load(SAVE_PATH) == OK:
+		best = int(f.get_value("score", "best", 0))
+
+
+## 重新開始一局。最高分保留。
+func reset() -> void:
+	state = State.PLAYING
+	run_time = 0.0
+	score = 0
+	combo = 0
+	hits = 0
+	isekai_count = 0
+	near_misses = 0
+	police_downed = 0
+	active_ragdolls = 0
+	wanted = 0.0
+	wanted_level = 0
+	bust = 0.0
+	_combo_left = 0.0
+	_since_hit = 0.0
+	_stopping = false
+	Engine.time_scale = 1.0
+
+
+func restart() -> void:
+	reset()
+	get_tree().reload_current_scene()
+
+
+func is_playing() -> bool:
+	return state == State.PLAYING
 
 
 func _process(delta: float) -> void:
@@ -32,6 +83,30 @@ func _process(delta: float) -> void:
 			Events.score_changed.emit(score, combo)
 
 
+func _physics_process(delta: float) -> void:
+	if state != State.PLAYING:
+		return
+	run_time += delta
+	_since_hit += delta
+	var change := cfg.wanted_per_second
+	if _since_hit > cfg.wanted_decay_delay:
+		change -= cfg.wanted_decay
+	add_wanted(change * delta)
+
+
+func add_wanted(amount: float) -> void:
+	wanted = clampf(wanted + amount, 0.0, 100.0)
+	var level := 0
+	if wanted >= 100.0:
+		level = 5
+	elif wanted >= cfg.wanted_first:
+		level = clampi(1 + int(wanted / 25.0), 1, 4)
+	if level != wanted_level:
+		wanted_level = level
+		stat_peak_level = maxi(stat_peak_level, level)
+		Events.wanted_level_changed.emit(level)
+
+
 func add_hit(base_points: int, boosted: bool) -> int:
 	combo = mini(combo + 1, cfg.combo_max) if _combo_left > 0.0 else 1
 	_combo_left = cfg.combo_window
@@ -40,6 +115,8 @@ func add_hit(base_points: int, boosted: bool) -> int:
 		pts = int(pts * cfg.boost_score_mult)
 	score += pts
 	hits += 1
+	_since_hit = 0.0
+	add_wanted(cfg.wanted_per_hit)
 	Events.score_changed.emit(score, combo)
 	return pts
 
@@ -51,9 +128,45 @@ func add_near_miss(pos: Vector3) -> void:
 	Events.score_changed.emit(score, combo)
 
 
+func add_police_down(pos: Vector3, with_reward: bool) -> void:
+	police_downed += 1
+	if with_reward:
+		score += cfg.police_points
+		add_wanted(cfg.wanted_per_police)
+		Events.police_down.emit(pos, cfg.police_points)
+		Events.score_changed.emit(score, combo)
+
+
+## 每個物理幀由警察系統呼叫。near = 貼身的警車數。
+func update_bust(near: int, delta: float) -> void:
+	if state != State.PLAYING:
+		return
+	if near >= 2:
+		bust += cfg.bust_rate_multi * delta
+	elif near == 1:
+		bust += cfg.bust_rate_one * delta
+	else:
+		bust -= cfg.bust_decay * delta
+	bust = clampf(bust, 0.0, 1.0)
+	if bust >= 1.0:
+		_end_run()
+
+
+func _end_run() -> void:
+	state = State.OVER
+	Engine.time_scale = 1.0
+	if score > best:
+		best = score
+		if save_enabled:
+			var f := ConfigFile.new()
+			f.set_value("score", "best", best)
+			f.save(SAVE_PATH)
+	Events.game_over.emit()
+
+
 ## 撞擊瞬間的短暫停格。不疊加。
 func hit_stop() -> void:
-	if _stopping or cfg.hit_stop <= 0.0:
+	if _stopping or cfg.hit_stop <= 0.0 or state != State.PLAYING:
 		return
 	_stopping = true
 	Engine.time_scale = 0.05

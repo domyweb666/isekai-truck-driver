@@ -10,7 +10,7 @@ var _next_z := -45.0
 
 
 func _physics_process(delta: float) -> void:
-	if truck == null:
+	if truck == null or not Game.is_playing():
 		return
 	var cfg := Game.cfg
 	while _next_z > truck.position.z - cfg.spawn_ahead:
