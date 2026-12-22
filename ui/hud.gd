@@ -13,6 +13,8 @@ const ORDER_W := 440.0
 const ORDER_H := 150.0
 const MENU_W := 640.0
 const MENU_H := 120.0
+const CARD := Vector2(480, 520)
+const FEVER_W := 360.0
 
 var truck: Truck
 var police: PoliceManager
@@ -41,6 +43,21 @@ var _order_avatar: Panel
 var _order_avatar_style: StyleBoxFlat
 var _order_name: Label
 var _order_progress: Label
+var _fever_bg: ColorRect
+var _fever_fill: ColorRect
+var _fever_text: Label
+var _perk_list: Label
+var _pick: ColorRect
+var _pick_title: Label
+var _pick_cards: Array[Panel] = []
+var _pick_names: Array[Label] = []
+var _pick_levels: Array[Label] = []
+var _pick_descs: Array[Label] = []
+var _pick_ids := []
+var _pick_time := 0.0
+## 大事件的字在這個時間點之前不會被普通分數蓋掉
+var _popup_lock := 0.0
+var _stamp_next := 0.0
 var _menu: ColorRect
 var _menu_title: Label
 var _menu_rows: Array[Panel] = []
@@ -108,6 +125,13 @@ func _ready() -> void:
 	_order_progress.reparent(_order)
 	_order_progress.position = Vector2(126, 98)
 
+	# 暴走條與已拿到的加給
+	_fever_bg = _rect(Color(0.1, 0.1, 0.13, 0.75))
+	_fever_fill = _rect(Color("c86bff"))
+	_fever_text = _label("暴走", 34, Color.WHITE)
+	_perk_list = _label("", 32, Color.WHITE)
+	_perk_list.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
 	# 加速鈕與方向鍵
 	_boost = _panel(Color("ff4a2e"), int(BOOST_SIZE / 2.0), Vector2(BOOST_SIZE, BOOST_SIZE), 10)
 	_boost_style = _boost.get_theme_stylebox("panel")
@@ -123,13 +147,30 @@ func _ready() -> void:
 	_menu_title = _label("暫停", 130, Color.WHITE)
 	_menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_menu_title.reparent(_menu)
-	for i in 4:
+	for i in 5:
 		var row := _panel(Color(0.2, 0.22, 0.3, 0.95), 30, Vector2(MENU_W, MENU_H), 6)
 		row.reparent(_menu)
 		_menu_rows.append(row)
 		_menu_labels.append(_center_label(row, "", 60))
 	_menu_labels[0].text = "繼續"
 	_menu_labels[1].text = "重新開始"
+
+	# 選能力卡
+	_pick = _rect(Color(0.08, 0.04, 0.16, 0.8))
+	_pick.visible = false
+	_pick_title = _label("轉生局加給，選一張", 84, Color("ffd21f"))
+	_pick_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pick_title.reparent(_pick)
+	for i in 3:
+		var card := _panel(Color("6a3fb8"), 36, CARD, 8)
+		card.reparent(_pick)
+		_pick_cards.append(card)
+		for spec: Array in [[_pick_names, 60, 60.0, 90.0], [_pick_levels, 44, 160.0, 70.0], [_pick_descs, 42, 270.0, 220.0]]:
+			var l := _center_label(card, "", spec[1])
+			l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+			l.position = Vector2(30, spec[2])
+			l.size = Vector2(CARD.x - 60.0, spec[3])
+			spec[0].append(l)
 
 	# 結算畫面
 	_over = _rect(Color(0.05, 0.05, 0.1, 0.72))
@@ -147,6 +188,13 @@ func _ready() -> void:
 	Events.near_miss.connect(_on_near_miss)
 	Events.wanted_level_changed.connect(_on_level)
 	Events.police_down.connect(func(_p: Vector3, pts: int) -> void: _show_popup("警車出局 +%d" % pts, Color("7fb0ff")))
+	Events.bowled.connect(_on_bowled)
+	Events.strike.connect(func(_p: Vector3, pts: int) -> void: _show_popup("全倒！+%d" % pts, Color("ff7fb8"), 1.0, true))
+	Events.fever_started.connect(func() -> void: _show_popup("暴走！全部撞飛", Color("e7a8ff"), 1.2, true))
+	Events.truck_jumped.connect(func() -> void: _show_popup("起飛 +%d" % Game.cfg.jump_points, Color("ffb020")))
+	Events.zone_changed.connect(func(i: int) -> void: _show_popup("進入%s" % Game.ZONES[i]["name"], Color.WHITE, 1.2, true))
+	Events.perk_offered.connect(_on_perk_offered)
+	Events.perk_taken.connect(_on_perk_taken)
 	Events.truck_slowed.connect(func() -> void: _show_popup("撞上了！掉速", Color("ff8a5a")))
 	Events.obstacle_smashed.connect(func(_p: Vector3, pts: int) -> void: _show_popup("撞飛 +%d" % pts, Color("ffd21f")))
 	Events.order_changed.connect(_refresh_order)
@@ -259,6 +307,17 @@ func _layout() -> void:
 	_popup.size = Vector2(vs.x, 90.0)
 	_popup.position = Vector2(0, top + 380.0)
 	_order.position = Vector2(right - ORDER_W, top + MARGIN * 0.5)
+	_perk_list.size = Vector2(ORDER_W + 200.0, 120.0)
+	_perk_list.position = Vector2(right - ORDER_W - 200.0, top + MARGIN * 0.5 + ORDER_H + 10.0)
+	_fever_bg.size = Vector2(FEVER_W + 10.0, 38.0)
+	_fever_bg.position = Vector2(left, top + MARGIN * 0.5 + 190.0)
+	_fever_fill.position = _fever_bg.position + Vector2(5, 5)
+	_fever_text.position = _fever_bg.position + Vector2(12, -8)
+	_pick.size = vs
+	_pick_title.size = Vector2(vs.x, 120.0)
+	_pick_title.position = Vector2(0, vs.y * 0.1)
+	for i in _pick_cards.size():
+		_pick_cards[i].position = Vector2(vs.x * 0.5 + (i - 1) * (CARD.x + 44.0) - CARD.x * 0.5, vs.y * 0.29)
 	_boost.position = Vector2(right - BOOST_SIZE, bottom - BOOST_SIZE - MARGIN)
 	_steer_left.position = Vector2(left, bottom - STEER_SIZE - MARGIN)
 	_steer_right.position = Vector2(left + STEER_SIZE + 36.0, bottom - STEER_SIZE - MARGIN)
@@ -266,7 +325,7 @@ func _layout() -> void:
 	_menu_title.size = Vector2(vs.x, 180.0)
 	_menu_title.position = Vector2(0, vs.y * 0.08)
 	for i in _menu_rows.size():
-		_menu_rows[i].position = Vector2((vs.x - MENU_W) * 0.5, vs.y * 0.3 + i * (MENU_H + 26.0))
+		_menu_rows[i].position = Vector2((vs.x - MENU_W) * 0.5, vs.y * 0.27 + i * (MENU_H + 16.0))
 	_over.size = vs
 	_over_title.size = Vector2(vs.x, 200.0)
 	_over_title.position = Vector2(0, vs.y * 0.1)
@@ -281,6 +340,7 @@ func _refresh_controls() -> void:
 	_steer_right.visible = Game.control_buttons
 	_menu_labels[2].text = "操作方式：" + ("方向鍵" if Game.control_buttons else "拖曳")
 	_menu_labels[3].text = "震動：" + ("開" if Game.vibration else "關")
+	_menu_labels[4].text = "聲音：" + ("開" if Game.sound else "關")
 	_held.clear()
 	_steer_idx = -1
 	if truck:
@@ -322,6 +382,18 @@ func _process(delta: float) -> void:
 	else:
 		_boost_label.text = "加速"
 		_boost_style.bg_color = Color("ff4a2e")
+
+	if _pick.visible:
+		_pick_time += delta
+	_popup_lock -= delta
+	_stamp_next -= delta
+	if Game.is_fever():
+		var total := Game.cfg.fever_time + 2.0 * Game.perk("rage")
+		_fever_fill.size = Vector2(FEVER_W * clampf(Game.fever_left / total, 0.0, 1.0), 28.0)
+		_fever_fill.color = Color("ff5fd0") if fmod(_t * 6.0, 1.0) < 0.5 else Color("ffd21f")
+	else:
+		_fever_fill.size = Vector2(FEVER_W * Game.fever, 28.0)
+		_fever_fill.color = Color("c86bff")
 
 	# 攔截條：有進度才出現
 	var bust := Game.bust
@@ -369,6 +441,10 @@ func _input(event: InputEvent) -> void:
 			Game.restart()
 		return
 
+	if Game.choosing:
+		_pick_input(event, tap, key)
+		return
+
 	if get_tree().paused:
 		if key in [KEY_ESCAPE, KEY_P]:
 			Game.set_paused(false)
@@ -386,6 +462,11 @@ func _input(event: InputEvent) -> void:
 				Game.save()
 				_refresh_controls()
 				Game.buzz(40)
+			elif _menu_rows[4].get_global_rect().has_point(event.position):
+				Game.sound = not Game.sound
+				Game.save()
+				Audio.apply_setting()
+				_refresh_controls()
 		return
 
 	if key in [KEY_ESCAPE, KEY_P]:
@@ -416,6 +497,61 @@ func _input(event: InputEvent) -> void:
 		truck.target_x += event.relative.x / w * Game.cfg.drag_meters_per_screen
 
 
+## 選卡時：點卡片或按 1、2、3。剛跳出來的瞬間不收，免得連點加速時誤選。
+## 按著方向的手指不用放開，選完可以接著開。
+func _pick_input(event: InputEvent, tap: bool, key: int) -> void:
+	if event is InputEventScreenTouch and not event.pressed:
+		if event.index == _steer_idx:
+			_steer_idx = -1
+		if _held.erase(event.index):
+			_apply_held()
+	if _pick_time < 0.4:
+		return
+	for i in _pick_ids.size():
+		if key == KEY_1 + i or (tap and _pick_cards[i].get_global_rect().has_point(event.position)):
+			Game.take_perk(_pick_ids[i])
+			return
+
+
+func _on_perk_offered(options: Array) -> void:
+	_pick_ids = options
+	_pick_time = 0.0
+	for i in _pick_cards.size():
+		_pick_cards[i].visible = i < options.size()
+		if i >= options.size():
+			continue
+		var p: Dictionary = Game.PERKS[options[i]]
+		var lv := Game.perk(options[i])
+		var sb := _pick_cards[i].get_theme_stylebox("panel") as StyleBoxFlat
+		sb.bg_color = Color(p["color"]).darkened(0.45)
+		sb.border_color = Color(p["color"])
+		_pick_names[i].text = p["name"]
+		_pick_levels[i].text = "新能力" if lv == 0 else "%d 級升 %d 級" % [lv, lv + 1]
+		_pick_descs[i].text = p["desc"]
+	_pick.visible = true
+	_pick.move_to_front()
+
+
+func _on_perk_taken(id: String) -> void:
+	_pick.visible = false
+	var parts := PackedStringArray()
+	for k: String in Game.perks:
+		parts.append("%s %d" % [Game.PERKS[k]["short"], Game.perks[k]])
+	# 四個一行
+	var text := ""
+	for i in parts.size():
+		text += parts[i] + ("\n" if i % 4 == 3 else "　")
+	_perk_list.text = text.strip_edges()
+	_show_popup("拿到%s" % Game.PERKS[id]["name"], Color(Game.PERKS[id]["color"]), 0.9, true)
+
+
+func _on_bowled(_pos: Vector3, chain: int, points: int) -> void:
+	if chain >= 2:
+		_show_popup("連撞 %d 人 +%d" % [chain, points], Color("ffb0e0"), 0.6)
+	else:
+		_show_popup("撞倒 +%d" % points, Color("ffd0ee"))
+
+
 func _apply_held() -> void:
 	var axis := 0.0
 	for idx: int in _held:
@@ -441,7 +577,7 @@ func _on_paused(paused: bool) -> void:
 
 func _on_score(score: int, combo: int) -> void:
 	_score.text = str(score)
-	_combo.text = "連擊 ×%d" % combo if combo >= 2 else ""
+	_combo.text = "%d 連擊 ×%d" % [combo, Game.multiplier()] if combo >= 2 else ""
 
 
 func _on_level(level: int) -> void:
@@ -462,13 +598,17 @@ func _on_near_miss(_pos: Vector3, points: int) -> void:
 
 
 func _on_order_done(order_name: String, bonus: int) -> void:
-	_show_popup("%s 送達！訂單獎金 +%d" % [order_name, bonus], Color("ffd21f"), 1.4)
+	_show_popup("%s 送達！訂單獎金 +%d" % [order_name, bonus], Color("ffd21f"), 1.0, true)
 	_order.pivot_offset = _order.size * 0.5
 	_order.scale = Vector2(1.2, 1.2)
 	create_tween().tween_property(_order, "scale", Vector2.ONE, 0.3)
 
 
-func _show_popup(text: String, color: Color, hold := 0.5) -> void:
+func _show_popup(text: String, color: Color, hold := 0.5, big := false) -> void:
+	if _popup_lock > 0.0 and not big:
+		return
+	if big:
+		_popup_lock = hold
 	_popup.text = text
 	_popup.add_theme_color_override("font_color", color)
 	_popup.modulate.a = 1.0
@@ -480,6 +620,10 @@ func _show_popup(text: String, color: Color, hold := 0.5) -> void:
 
 
 func _on_isekai(_pos: Vector3) -> void:
+	# 一次送走一整排人時，印章不要一直蓋住畫面
+	if _stamp_next > 0.0:
+		return
+	_stamp_next = 1.2
 	_stamp.modulate.a = 1.0
 	_stamp.scale = Vector2(1.7, 1.7)
 	_stamp.rotation = deg_to_rad(randf_range(-7.0, 7.0))
@@ -499,8 +643,12 @@ func _on_game_over() -> void:
 	_stamp.modulate.a = 0.0
 	_popup.modulate.a = 0.0
 	var record := "　新紀錄！" if Game.score >= Game.best and Game.score > 0 else ""
-	_over_body.text = "分數 %d%s\n最高 %d\n送走 %d 人　訂單 %d 張　擦身 %d 次\n警車出局 %d 台　撐了 %d 秒" % [
-		Game.score, record, Game.best, Game.hits, Game.orders_done, Game.near_misses,
-		Game.police_downed, int(Game.run_time)]
+	var t := Game.title_index(Game.score)
+	var next := "已經是最高職稱"
+	if t + 1 < Game.TITLES.size():
+		next = "再 %d 分升%s" % [Game.TITLES[t + 1][0] - Game.score, Game.TITLES[t + 1][1]]
+	_over_body.text = "職稱 %s\n分數 %d%s　最高 %d\n%s\n送走 %d 人　訂單 %d 張　一球最多撞倒 %d 人\n警車出局 %d 台　暴走 %d 次　撐了 %d 秒" % [
+		Game.TITLES[t][1], Game.score, record, Game.best, next, Game.hits, Game.orders_done, Game.best_chain,
+		Game.police_downed, Game.fevers, int(Game.run_time)]
 	_over.visible = true
 	_over.move_to_front()

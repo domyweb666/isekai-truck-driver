@@ -24,6 +24,9 @@ var gold := false
 var truck: Truck
 var pool: Pool
 
+## 這一球的共用計數 {"count": 撞倒幾個, "boosted": 加速中撞的}。被撞倒的人沿用同一份
+var chain := {}
+
 var _bodies: Array[RigidBody3D] = []
 var _visuals: Array[Node3D] = []
 var _rest: Array[Transform3D] = []
@@ -47,6 +50,19 @@ func _ready() -> void:
 		_build_fake()
 	for b in _bodies:
 		_rest.append(b.transform)
+
+
+## 還在飛、還能撞倒別人
+func is_flying() -> bool:
+	return not _done and not _sucking
+
+
+func center() -> Vector3:
+	return _torso.global_position
+
+
+func flight_velocity() -> Vector3:
+	return _torso.linear_velocity
 
 
 func pool_key() -> String:

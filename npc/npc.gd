@@ -26,6 +26,8 @@ var crossing := false
 var state: State = State.WALK
 ## 卡車是否已經開過這個人（用來判定擦身）
 var passed := false
+## 排隊或跳舞的人：0 不是、1 排隊、2 跳舞
+var group := 0
 
 var _timer := 0.0
 var _dodge_dir := 1.0
@@ -133,6 +135,7 @@ func prepare() -> void:
 	_bang.visible = false
 	_visual.scale = Vector3.ONE
 	_visual.rotation = Vector3.ZERO
+	_marker.position.y = 3.6
 	_visual.position = Vector3.ZERO
 	_body.material_override = Greybox.mat(shirt)
 	_scooter.visible = kind == Kind.COURIER
@@ -158,10 +161,15 @@ func tick(delta: float, truck: Truck) -> void:
 	var moving := false
 	var is_target := kind == Kind.TARGET
 	var alert_dist := cfg.order_alert_distance if is_target else cfg.alert_distance
-	var react := cfg.order_reaction if is_target else cfg.reaction_time * (1.6 if kind == Kind.OFFICE else 1.0)
+	var react := cfg.order_reaction if is_target else cfg.reaction_time * (1.6 if kind == Kind.OFFICE or group > 0 else 1.0)
 	var dodge := cfg.order_dodge_speed if is_target else cfg.dodge_speed
 	if is_target:
 		_marker.position.y = 3.6 + sin(_t * 6.0) * 0.2
+
+	# 磁鐵傳送門：把前方的人往車頭前面吸
+	var magnet := Game.perk("magnet")
+	if magnet > 0 and ahead > -1.0 and ahead < 16.0 and absf(dx) < 2.5 + magnet * 1.2 and not truck.is_airborne():
+		position.x = move_toward(position.x, truck.position.x, (2.0 + 2.5 * magnet) * delta)
 
 	match state:
 		State.WALK:
@@ -203,6 +211,15 @@ func tick(delta: float, truck: Truck) -> void:
 		arm_pose = 1.1
 	elif state != State.WALK:
 		arm_pose = 2.7
+	if group == 2 and state == State.WALK:
+		# 廣場舞：大家同一個節拍，手輪流舉、左右搖
+		var beat := Game.run_time * 7.0
+		_visual.position.y = absf(sin(beat)) * 0.18
+		_visual.rotation.z = sin(beat) * 0.15
+		_arms[0].rotation.x = 1.5 + sin(beat) * 1.3
+		_arms[1].rotation.x = 1.5 - sin(beat) * 1.3
+		return
+	_visual.rotation.z = 0.0
 	for i in 2:
 		var s := swing if i == 0 else -swing
 		_legs[i].rotation.x = s

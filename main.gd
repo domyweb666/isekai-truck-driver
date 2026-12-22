@@ -12,6 +12,11 @@ extends Node3D
 ##   --shot=路徑.png    自動駕駛跑到指定秒數後存截圖並結束（搭配 --shot-at=秒數）
 ##   --cfg:名稱=數值    臨時覆蓋 GameConfig 的某個數值
 ##   --lineup          每種路人各放一個在鏡頭前排成一排，搭配 --shot 檢查外觀
+##   --feattest        檢查保齡球、暴走、跳台、能力卡、場景都有作用，最後印 FEATTEST ok=true
+##   --picktest        真的點卡片選能力，檢查暫停、防誤觸、慢動作恢復，印 PICKTEST ok=true
+##   --shot-perk       截圖前先打開選能力卡畫面
+##   --fever           開局就暴走
+##   --zone=0到3       從哪個場景開始
 ##   --safe=左,上,右,下  假裝螢幕有瀏海，四邊各縮這麼多（畫面座標），用來檢查 HUD 排版
 
 var truck: Truck
@@ -21,6 +26,10 @@ var obstacles: ObstacleManager
 var pool: Pool
 
 var _ground: StaticBody3D
+var _env: Environment
+var _sun: DirectionalLight3D
+var _feattest := false
+var _shot_perk := false
 var _autotest := false
 var _idle := false
 var _ramtest := false
@@ -58,6 +67,23 @@ func _ready() -> void:
 			_idle = true
 			_restart_test = true
 			Game.cfg.wanted_per_second = 6.0
+		elif a == "--feattest":
+			_autotest = true
+			_feattest = true
+			Game.invincible = true
+			Game.cfg.zone_length = 250.0
+		elif a == "--picktest":
+			_autotest = true
+			_idle = true
+			_reported = true
+			_run_pick_test.call_deferred()
+		elif a == "--shot-perk":
+			_shot_perk = true
+		elif a == "--fever":
+			Game.add_fever.call_deferred(1.0)
+		elif a.begins_with("--zone="):
+			Game.zone_offset = a.trim_prefix("--zone=").to_float() * Game.cfg.zone_length + 1.0
+			Game.zone = Game.zone_at(0.0)
 		elif a == "--buttons":
 			Game.control_buttons = true
 		elif a == "--shot-menu":
@@ -84,9 +110,11 @@ func _ready() -> void:
 				Game.cfg.set(kv[0], kv[1].to_float())
 	if _autotest:
 		Game.save_enabled = false
+		Game.auto_pick = true
 		Game.best = 0
 
 	var env := Environment.new()
+	_env = env
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("8fd3ff")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -100,6 +128,7 @@ func _ready() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
+	_sun = sun
 	sun.rotation_degrees = Vector3(-52, -38, 0)
 	sun.light_energy = 1.0
 	sun.shadow_enabled = true
@@ -151,6 +180,10 @@ func _ready() -> void:
 	cam.truck = truck
 	add_child(cam)
 
+	_blend_zone(1.0)
+	Events.quake.connect(_shockwave)
+	Events.fever_ended.connect(func() -> void: Events.quake.emit(truck.position, 7.0))
+
 	var hud := Hud.new()
 	hud.truck = truck
 	hud.police = police
@@ -182,7 +215,36 @@ func _build_lineup() -> void:
 	cam.make_current()
 
 
+## 天空、霧、燈光往目前場景的顏色靠過去。暴走時一律是異世界的紫色。
+func _blend_zone(k: float) -> void:
+	var z: Dictionary = Game.ZONES[Game.ZONE_ISEKAI if Game.is_fever() else Game.zone]
+	_env.background_color = _env.background_color.lerp(Color(z["sky"]), k)
+	_env.fog_light_color = _env.fog_light_color.lerp(Color(z["fog"]), k)
+	_env.ambient_light_color = _env.ambient_light_color.lerp(Color(z["ambient"]), k)
+	_env.ambient_light_energy = lerpf(_env.ambient_light_energy, z["ambient_e"], k)
+	_sun.light_color = _sun.light_color.lerp(Color(z["sun"]), k)
+	_sun.light_energy = lerpf(_sun.light_energy, z["sun_e"], k)
+	truck.set_headlight(z["lamp"])
+
+
+## 震波的圓環，往外擴大後消失
+func _shockwave(pos: Vector3, radius: float) -> void:
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.85
+	ring.outer_radius = 1.0
+	ring.rings = 28
+	ring.ring_segments = 6
+	var mi := Greybox.mesh(ring, Color("fff3b0"), Vector3(pos.x, 0.3, pos.z), true)
+	add_child(mi)
+	var tw := create_tween().set_parallel()
+	tw.tween_property(mi, "scale", Vector3(radius, 2.0, radius), 0.28).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mi, "position:z", pos.z - truck.speed * 0.28, 0.28)
+	tw.chain().tween_callback(mi.queue_free)
+
+
 func _process(delta: float) -> void:
+	_blend_zone(clampf((6.0 if Game.is_fever() else 1.5) * delta, 0.0, 1.0))
+	Audio.drive(truck.speed, police.nearest_distance())
 	if _first_frame:
 		_first_frame = false
 		if Game.restart_ms > 0 and _restart_test:
@@ -199,6 +261,11 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if absf(truck.position.z - _ground.position.z) > 100.0:
 		_ground.position.z = truck.position.z
+	if Game.is_playing():
+		var zone := Game.zone_at(-truck.position.z)
+		if zone != Game.zone:
+			Game.zone = zone
+			Events.zone_changed.emit(zone)
 	if not _autotest or _reported:
 		return
 	_time += delta
@@ -224,6 +291,10 @@ func _physics_process(delta: float) -> void:
 	for n in spawner.npcs:
 		if n.move_speed == 0.0 and not n.passed and obstacles.overlaps(n.position, 0.0):
 			_stat_overlap += 1
+	if _feattest and _time >= 60.0:
+		_reported = true
+		_report_features()
+		return
 	if _soak:
 		if _time >= _soak_next:
 			_soak_next += 60.0
@@ -240,13 +311,17 @@ func _physics_process(delta: float) -> void:
 	if _shot_path != "":
 		if _time >= _shot_at:
 			_reported = true
+			if _shot_perk:
+				Game.auto_pick = false
+				Game._offer_perks()
+				await get_tree().process_frame
 			if _shot_menu:
 				Game.set_paused(true)
 				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(_shot_path)
 			_report()
-	elif not Game.is_playing() or _time > 150.0:
+	elif not _feattest and (not Game.is_playing() or _time > 150.0):
 		_reported = true
 		_report()
 
@@ -278,9 +353,9 @@ func _autopilot() -> void:
 				return
 
 	# 1b. 前方有障礙就閃（加速中可以直接撞飛，不用閃）
-	if not truck.is_boosting():
+	if not truck.is_smashing():
 		for o in obstacles.obstacles:
-			if o.knocked:
+			if o.knocked or o.kind == Obstacle.Kind.RAMP:
 				continue
 			var ahead := truck.position.z - o.position.z
 			var need := o.half_w + cfg.truck_half_width + 0.5
@@ -333,6 +408,60 @@ func _ram_pilot() -> void:
 	truck.target_x = 0.0
 
 
+func _tap(at: Vector2) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventScreenTouch.new()
+		e.index = 1
+		e.position = at
+		e.pressed = down
+		get_viewport().push_input(e, true)
+
+
+func _run_pick_test() -> void:
+	Game.auto_pick = false
+	Game.invincible = true
+	await get_tree().create_timer(1.0).timeout
+	Game._offer_perks()
+	var vs := get_viewport().get_visible_rect().size
+	var card := Vector2(vs.x * 0.5, vs.y * 0.5)
+	var z := truck.position.z
+	_tap(card)
+	var early_ignored := Game.choosing and Game.perks.is_empty()
+	await get_tree().create_timer(0.8, true).timeout
+	var frozen := is_equal_approx(truck.position.z, z) and not get_tree().root.find_children("*", "Hud", true, false).is_empty()
+	_tap(card)
+	var picked := not Game.choosing and Game.perks.size() == 1 and not get_tree().paused
+	var slow := false
+	var peak := -200.0
+	for i in 150:
+		await get_tree().process_frame
+		slow = slow or Engine.time_scale < 0.6
+		peak = maxf(peak, AudioServer.get_bus_peak_volume_left_db(0, 0))
+	await get_tree().create_timer(1.0, true, false, true).timeout
+	var resumed := Engine.time_scale == 1.0 and truck.position.z < z - 5.0
+	print("PICKTEST ok=%s early_ignored=%s frozen=%s picked=%s slow=%s resumed=%s peak_db=%.1f" % [
+		early_ignored and frozen and picked and slow and resumed, early_ignored, frozen, picked, slow, resumed, peak])
+	get_tree().quit()
+
+
+## 新玩法都要真的發生過，數值也要合理。
+func _report_features() -> void:
+	var levels := 0
+	for id: String in Game.perks:
+		levels += Game.perks[id]
+	var checks := {
+		"保齡球": Game.bowled >= 10,
+		"人群": spawner.stat_groups >= 3,
+		"跳台": Game.jumps >= 1 and truck.position.y < 6.0,
+		"暴走": Game.fevers >= 1,
+		"能力卡": levels >= 1 and levels >= Game.orders_done - 1,
+		"場景": Game.zone_at(-truck.position.z) == Game.zone and -truck.position.z > Game.cfg.zone_length,
+		"布娃娃沒穿地": Game.stat_min_y > -1.0 and Game.stat_bad_values == 0,
+	}
+	print("FEATTEST ok=%s %s" % [not checks.values().has(false), checks])
+	_report()
+
+
 func _report() -> void:
 	var mode := "ram" if _ramtest else ("idle" if _idle else "auto")
 	print("AUTOTEST mode=%s over=%s run_time=%.1f hits=%d isekai=%d score=%d best=%d" % [
@@ -344,6 +473,8 @@ func _report() -> void:
 	print("AUTOTEST orders done=%d targets_spawned=%d near_miss=%d" % [Game.orders_done, spawner.stat_targets_spawned, Game.near_misses])
 	print("AUTOTEST obstacles slowed=%d smashed=%d police_crashed=%d pool created=%d reused=%d" % [
 		obstacles.stat_slowed, obstacles.stat_smashed, obstacles.stat_police_crashed, pool.created, pool.reused])
+	print("AUTOTEST fun bowled=%d best_chain=%d strikes=%d groups=%d jumps=%d fevers=%d perks=%s" % [
+		Game.bowled, Game.best_chain, Game.strikes, spawner.stat_groups, Game.jumps, Game.fevers, Game.perks])
 	print("AUTOTEST overlap npc_moved=%d by_obstacle=%d still_overlapping=%d" % [spawner.stat_moved, obstacles.stat_npc_moved, _stat_overlap])
 	print("AUTOTEST frames=%d slow_frames=%d avg_fps=%.1f" % [_frames, _slow_frames, _frames / maxf(_time, 0.01)])
 	get_tree().quit()

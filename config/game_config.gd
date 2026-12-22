@@ -63,7 +63,51 @@ extends Resource
 
 @export_group("分數")
 @export var combo_window := 3.0
-@export var combo_max := 5
+## 分數倍率上限
+@export var combo_max := 6
+## 每連續送出幾個人，倍率加一
+@export var combo_step := 5
+
+@export_group("保齡球")
+## 飛出去的人碰到別人的判定半徑與高度
+@export var bowl_radius := 1.0
+@export var bowl_height := 2.6
+## 撞倒的人接手多少速度
+@export var bowl_transfer := 0.8
+## 正中撞到時低空直飛的上拋速度；擦邊撞到用 launch_up
+@export var bowl_up_min := 2.5
+@export var bowl_up_max := 4.5
+## 車頭中間這個比例以內算正中
+@export var bowl_center := 0.55
+## 一球撞倒幾個算全倒，以及全倒獎金
+@export var strike_count := 8
+@export var strike_bonus := 1500
+## 人群隊伍的間隔
+@export var group_first := 95.0
+@export var group_gap_min := 110.0
+@export var group_gap_max := 170.0
+
+@export_group("暴走")
+@export var fever_per_hit := 0.012
+@export var fever_per_order := 0.12
+@export var fever_per_police := 0.08
+@export var fever_per_near_miss := 0.02
+@export var fever_time := 6.0
+@export var fever_speed_mult := 1.3
+@export var fever_grow := 1.7
+@export var fever_score_mult := 2.0
+
+@export_group("跳台")
+@export var ramp_chance := 0.2
+@export var jump_speed := 11.0
+@export var jump_boost_speed := 14.0
+@export var jump_gravity := 24.0
+@export var land_radius := 5.0
+@export var jump_points := 200
+
+@export_group("場景")
+## 每開多遠換一個場景
+@export var zone_length := 600.0
 
 @export_group("通緝")
 ## 通緝值到這裡出現第一台警車（1 星），之後 25 / 50 / 75 / 100 各升一星
@@ -86,7 +130,7 @@ extends Resource
 @export var police_catchup_bonus := 6.0
 @export var police_lateral_speed := 6.0
 @export var police_spawn_behind := 32.0
-@export var police_respawn_delay := 4.0
+@export var police_respawn_delay := 2.5
 ## 警車往前看多遠會閃障礙。越小越容易被玩家帶去撞
 @export var police_obstacle_lookahead := 7.0
 ## 4 星起前方出現攔路警車的間隔秒數
@@ -101,7 +145,9 @@ extends Resource
 @export var bust_range := 1.5
 @export var bust_rate_one := 0.25
 @export var bust_rate_multi := 0.30
-@export var bust_decay := 0.2
+@export var bust_decay := 0.13
+## 撐過這麼多秒之後，攔截條越漲越快，每過同樣的秒數再多一倍
+@export var bust_ramp_after := 35.0
 ## 撞到攔路警車後的車速倍率與回復秒數
 @export var slow_factor := 0.6
 @export var slow_time := 1.5

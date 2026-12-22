@@ -20,6 +20,34 @@ var stat_rammed := 0
 var stat_shoved := 0
 
 var _respawn_wait := 0.0
+
+
+func _ready() -> void:
+	Events.quake.connect(_on_quake)
+
+
+func _on_quake(pos: Vector3, radius: float) -> void:
+	for list: Array[PoliceCar] in [chasers, blockers]:
+		for i in range(list.size() - 1, -1, -1):
+			var car := list[i]
+			var flat := car.position - pos
+			flat.y = 0.0
+			if flat.length() > radius + PoliceCar.HALF_LENGTH:
+				continue
+			list.remove_at(i)
+			car.wreck(1.0 if car.position.x >= pos.x else -1.0, truck.speed)
+			Game.add_police_down(car.position, true)
+			_respawn_wait = Game.cfg.police_respawn_delay
+
+
+## 最近的追逐警車離卡車多遠，給警笛音量用
+func nearest_distance() -> float:
+	var best := 999.0
+	for car in chasers:
+		best = minf(best, car.position.distance_to(truck.position))
+	return best
+
+
 var _blocker_wait := 3.0
 
 
@@ -38,6 +66,10 @@ func _physics_process(delta: float) -> void:
 		_respawn_wait = 1.0
 
 	var edge := cfg.road_half_width + 0.2
+	# 暴走時卡車變大，接觸範圍跟著變大；飛在空中時誰都碰不到
+	var contact_x := CONTACT_X + (truck.grow - 1.0) * cfg.truck_half_width
+	var contact_z := CONTACT_Z + (truck.grow - 1.0) * Truck.HALF_LENGTH
+	var in_air := truck.position.y > 1.2
 	near_count = 0
 	for i in range(chasers.size() - 1, -1, -1):
 		var car := chasers[i]
@@ -73,7 +105,7 @@ func _physics_process(delta: float) -> void:
 			for o in obstacles.obstacles:
 				var o_ahead := car.position.z - o.position.z
 				var need := o.half_w + PoliceCar.HALF_WIDTH + 0.3
-				if not o.knocked and o_ahead > 0.0 and o_ahead < cfg.police_obstacle_lookahead + o.half_l \
+				if not o.knocked and o.kind != Obstacle.Kind.RAMP and o_ahead > 0.0 and o_ahead < cfg.police_obstacle_lookahead + o.half_l \
 						and absf(car.position.x - o.position.x) < need:
 					slot_x = o.position.x + (1.0 if car.position.x >= o.position.x else -1.0) * need
 					break
@@ -88,7 +120,7 @@ func _physics_process(delta: float) -> void:
 		var new_z := car.position.z - car.speed * delta
 		# 正後方有卡車擋著就超不過去
 		# （只管真的在後面的車。已經並排的車被卡車擠到時，走下面的碰撞處理）
-		if absf(dx) < CONTACT_X and dz >= CONTACT_Z:
+		if not in_air and absf(dx) < CONTACT_X and dz >= CONTACT_Z:
 			new_z = maxf(new_z, truck.position.z + CONTACT_Z + 0.1)
 		car.position.z = new_z
 		dz = car.position.z - truck.position.z
@@ -101,11 +133,14 @@ func _physics_process(delta: float) -> void:
 			if absf(other.position.z - car.position.z) < 4.8 and absf(other.position.x - car.position.x) < 2.2:
 				car.position.z += 6.0 * delta
 		dx = car.position.x - truck.position.x
+		# 開過跳台時跟著升高，離開後落下
+		var ramp := obstacles.ramp_height(car.position) if obstacles else 0.0
+		car.position.y = ramp if ramp > 0.0 else move_toward(car.position.y, 0.0, 6.0 * delta)
 
 		# 跟卡車碰到
-		if absf(dx) < CONTACT_X and absf(dz) < CONTACT_Z:
+		if not in_air and absf(dx) < contact_x and absf(dz) < contact_z:
 			var side := signf(dx) if absf(dx) > 0.01 else (1.0 if randf() < 0.5 else -1.0)
-			if truck.is_boosting():
+			if truck.is_smashing():
 				_wreck(car, side, true)
 				chasers.remove_at(i)
 				continue
@@ -121,7 +156,7 @@ func _physics_process(delta: float) -> void:
 		# 貼身判定：車身之間的空隙
 		var gx := maxf(0.0, absf(dx) - CONTACT_X)
 		var gz := maxf(0.0, absf(dz) - CONTACT_Z)
-		if Vector2(gx, gz).length() < cfg.bust_range:
+		if not in_air and not Game.is_fever() and Vector2(gx, gz).length() < cfg.bust_range:
 			near_count += 1
 
 	_update_blockers(delta, level)
@@ -158,7 +193,7 @@ func knock_out(car: PoliceCar, side: float, reward: bool) -> void:
 
 
 func _wreck(car: PoliceCar, side: float, reward: bool) -> void:
-	if truck.is_boosting():
+	if truck.is_smashing():
 		stat_rammed += 1
 	else:
 		stat_shoved += 1
@@ -182,6 +217,7 @@ func _update_blockers(delta: float, level: int) -> void:
 			else:
 				_spawn_blocker(0.0, true)
 
+	var contact_grow := (truck.grow - 1.0) * Truck.HALF_LENGTH * 0.5
 	for i in range(blockers.size() - 1, -1, -1):
 		var car := blockers[i]
 		car.speed = truck.base_speed * cfg.blocker_speed_ratio
@@ -192,9 +228,9 @@ func _update_blockers(delta: float, level: int) -> void:
 			car.position.x = move_toward(car.position.x, want_x, cfg.blocker_track_speed * delta)
 		var dx := car.position.x - truck.position.x
 		var dz := car.position.z - truck.position.z
-		if absf(dx) < BLOCK_X and absf(dz) < BLOCK_Z:
+		if truck.position.y < 1.2 and absf(dx) < BLOCK_X + contact_grow and absf(dz) < BLOCK_Z + contact_grow:
 			var side := signf(dx) if absf(dx) > 0.01 else 1.0
-			if truck.is_boosting():
+			if truck.is_smashing():
 				car.wreck(side, truck.speed)
 				Game.add_police_down(car.position, true)
 			else:

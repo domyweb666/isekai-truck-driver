@@ -11,6 +11,33 @@ const ORDERS := [
 	{"name": "落難公主", "color": "ff7fb8"},
 ]
 
+## 轉生局加給。desc 是每一級的效果
+const PERK_MAX := 3
+const PERKS := {
+	"magnet": {"name": "磁鐵傳送門", "short": "磁鐵", "color": "c86bff", "desc": "前方的路人會被吸到車頭前面"},
+	"turbo": {"name": "渦輪引擎", "short": "渦輪", "color": "ff7a3d", "desc": "加速冷卻時間少三成"},
+	"quake": {"name": "落地震波", "short": "震波", "color": "ffb020", "desc": "落地震得更遠，加速結束時也會震一次"},
+	"bumper": {"name": "加寬保險桿", "short": "保險桿", "color": "5fc3ff", "desc": "撞人的範圍變寬"},
+	"bouncy": {"name": "彈力路人", "short": "彈力", "color": "ff7fb8", "desc": "飛出去的人更容易撞倒別人"},
+	"rage": {"name": "暴走體質", "short": "暴走", "color": "ff4d4d", "desc": "暴走多撐 2 秒，集氣也變快"},
+	"bribe": {"name": "關說專線", "short": "關說", "color": "7fb0ff", "desc": "警察攔你的速度慢四分之一"},
+	"combo": {"name": "連擊續杯", "short": "續杯", "color": "7be08a", "desc": "連擊多撐 1 秒才斷"},
+}
+
+const ZONES := [
+	{"name": "住宅區早晨", "sky": "8fd3ff", "fog": "bfe6ff", "ambient": "d8e8ff", "ambient_e": 0.6, "sun": "ffffff", "sun_e": 1.0, "lamp": 0.0},
+	{"name": "黃昏下班路", "sky": "ff9e6b", "fog": "ffc79a", "ambient": "ffd2b8", "ambient_e": 0.55, "sun": "ffb070", "sun_e": 1.1, "lamp": 0.0},
+	{"name": "深夜街頭", "sky": "141a3c", "fog": "232c5c", "ambient": "8fa0e0", "ambient_e": 0.5, "sun": "9fb4ff", "sun_e": 0.35, "lamp": 6.0},
+	{"name": "異世界", "sky": "7a4fd0", "fog": "c79cff", "ambient": "e6c8ff", "ambient_e": 0.65, "sun": "ffe0ff", "sun_e": 0.9, "lamp": 0.0},
+]
+const ZONE_ISEKAI := 3
+
+## 結算時的職稱：分數門檻由低到高
+const TITLES := [
+	[0, "實習司機"], [20000, "領證司機"], [80000, "王牌司機"], [250000, "轉生局主任"],
+	[700000, "異世界特派員"], [2000000, "傳說級卡車"],
+]
+
 var cfg: GameConfig = load("res://config/game_config.tres")
 
 ## 自動測試時關掉，免得測試分數蓋掉玩家的最高紀錄
@@ -22,6 +49,11 @@ var state: State = State.PLAYING
 var control_buttons := false
 ## 手機震動回饋
 var vibration := true
+var sound := true
+## 測試用：不跳出選卡畫面，直接隨機拿一張
+var auto_pick := false
+## 測試用：從第幾公尺的場景開始
+var zone_offset := 0.0
 ## 目前的訂單。order_id = -1 表示正在等下一張
 var order_id := -1
 var order_progress := 0
@@ -39,6 +71,19 @@ var isekai_count := 0
 var near_misses := 0
 var police_downed := 0
 var active_ragdolls := 0
+var bowled := 0
+var strikes := 0
+var jumps := 0
+var fevers := 0
+var best_chain := 0
+## 0 到 1，滿了就暴走
+var fever := 0.0
+var fever_left := 0.0
+## 拿到的加給：key -> 等級
+var perks := {}
+## 正在選卡（遊戲暫停中）
+var choosing := false
+var zone := 0
 
 ## 0 到 100
 var wanted := 0.0
@@ -59,6 +104,10 @@ var _since_hit := 0.0
 var _stopping := false
 var _order_wait := 4.0
 var _last_order := -1
+var _offer_wait := 0.0
+var _offers_due := 0
+## 選完卡之後慢動作恢復的剩餘比例
+var _resume_left := 0.0
 
 
 func _ready() -> void:
@@ -68,11 +117,14 @@ func _ready() -> void:
 		best = int(f.get_value("score", "best", 0))
 		control_buttons = bool(f.get_value("settings", "buttons", false))
 		vibration = bool(f.get_value("settings", "vibration", true))
+		sound = bool(f.get_value("settings", "sound", true))
 	Events.npc_hit.connect(func(_p: Vector3, _pts: int, boosted: bool) -> void: buzz(35 if boosted else 20))
 	Events.police_down.connect(func(_p: Vector3, _pts: int) -> void: buzz(45))
 	Events.obstacle_smashed.connect(func(_p: Vector3, _pts: int) -> void: buzz(45))
 	Events.truck_slowed.connect(func() -> void: buzz(70))
 	Events.game_over.connect(func() -> void: buzz(220))
+	Events.truck_landed.connect(func() -> void: buzz(60))
+	Events.fever_started.connect(func() -> void: buzz(150))
 	_order_wait = cfg.order_first_delay
 
 
@@ -83,6 +135,7 @@ func save() -> void:
 	f.set_value("score", "best", best)
 	f.set_value("settings", "buttons", control_buttons)
 	f.set_value("settings", "vibration", vibration)
+	f.set_value("settings", "sound", sound)
 	f.save(SAVE_PATH)
 
 
@@ -114,10 +167,89 @@ func reset() -> void:
 	order_goal = 1
 	orders_done = 0
 	_order_wait = cfg.order_first_delay
+	bowled = 0
+	strikes = 0
+	jumps = 0
+	fevers = 0
+	best_chain = 0
+	fever = 0.0
+	fever_left = 0.0
+	perks = {}
+	choosing = false
+	zone = zone_at(0.0)
+	_offer_wait = 0.0
+	_offers_due = 0
+	_resume_left = 0.0
 	Engine.time_scale = 1.0
 
 
+func is_fever() -> bool:
+	return fever_left > 0.0
+
+
+func perk(id: String) -> int:
+	return perks.get(id, 0)
+
+
+func multiplier() -> int:
+	return clampi(1 + combo / cfg.combo_step, 1, cfg.combo_max)
+
+
+## dist = 從起點開了幾公尺
+func zone_at(dist: float) -> int:
+	return int(maxf(dist + zone_offset, 0.0) / cfg.zone_length) % ZONES.size()
+
+
+func title_index(points: int) -> int:
+	var idx := 0
+	for i in TITLES.size():
+		if points >= TITLES[i][0]:
+			idx = i
+	return idx
+
+
+func add_fever(amount: float) -> void:
+	if is_fever() or state != State.PLAYING:
+		return
+	fever += amount * (1.0 + 0.15 * perk("rage"))
+	if fever >= 1.0:
+		fever = 0.0
+		fever_left = cfg.fever_time + 2.0 * perk("rage")
+		fevers += 1
+		bust = 0.0
+		Events.fever_started.emit()
+
+
+func _offer_perks() -> void:
+	var ids := []
+	for id: String in PERKS:
+		if perk(id) < PERK_MAX:
+			ids.append(id)
+	if ids.is_empty():
+		add_bonus(3000)
+		return
+	ids.shuffle()
+	ids = ids.slice(0, 3)
+	if auto_pick:
+		take_perk(ids[0])
+		return
+	choosing = true
+	get_tree().paused = true
+	Events.perk_offered.emit(ids)
+
+
+func take_perk(id: String) -> void:
+	perks[id] = perk(id) + 1
+	if choosing:
+		choosing = false
+		get_tree().paused = false
+		_resume_left = 1.0
+	Events.perk_taken.emit(id)
+
+
 func set_paused(value: bool) -> void:
+	if choosing:
+		return
 	if state != State.PLAYING:
 		value = false
 	if get_tree().paused == value:
@@ -149,6 +281,10 @@ func is_playing() -> bool:
 
 
 func _process(delta: float) -> void:
+	if _resume_left > 0.0 and not _stopping and state == State.PLAYING:
+		# 選完卡先慢動作一下，讓玩家把視線放回路上。delta 會被 time_scale 縮小，要除回來
+		_resume_left -= delta / maxf(Engine.time_scale, 0.01) / 0.7
+		Engine.time_scale = lerpf(1.0, 0.25, clampf(_resume_left, 0.0, 1.0))
 	if _combo_left > 0.0:
 		_combo_left -= delta
 		if _combo_left <= 0.0:
@@ -165,6 +301,20 @@ func _physics_process(delta: float) -> void:
 	if _since_hit > cfg.wanted_decay_delay:
 		change -= cfg.wanted_decay
 	add_wanted(change * delta)
+
+	if fever_left > 0.0:
+		fever_left -= delta
+		if fever_left <= 0.0:
+			fever_left = 0.0
+			# 主場景收到後會在卡車位置放一次震波
+			Events.fever_ended.emit()
+
+	if _offers_due > 0:
+		_offer_wait -= delta
+		if _offer_wait <= 0.0:
+			_offers_due -= 1
+			_offer_wait = 0.7
+			_offer_perks()
 
 	if order_id < 0:
 		_order_wait -= delta
@@ -192,6 +342,10 @@ func add_order_hit(boosted: bool) -> int:
 	if order_progress >= order_goal:
 		var done_name: String = ORDERS[order_id]["name"]
 		orders_done += 1
+		add_fever(cfg.fever_per_order)
+		# 等人飛出去再跳選卡，免得打斷撞擊的瞬間
+		_offers_due += 1
+		_offer_wait = 0.7
 		score += cfg.order_bonus
 		order_id = -1
 		_order_wait = cfg.order_next_delay
@@ -215,9 +369,12 @@ func add_wanted(amount: float) -> void:
 
 
 func add_hit(base_points: int, boosted: bool) -> int:
-	combo = mini(combo + 1, cfg.combo_max) if _combo_left > 0.0 else 1
-	_combo_left = cfg.combo_window
-	var pts := base_points * combo
+	combo = combo + 1 if _combo_left > 0.0 else 1
+	_combo_left = cfg.combo_window + perk("combo")
+	var pts := base_points * multiplier()
+	if is_fever():
+		pts = int(pts * cfg.fever_score_mult)
+	add_fever(cfg.fever_per_hit)
 	if boosted:
 		pts = int(pts * cfg.boost_score_mult)
 	score += pts
@@ -231,6 +388,7 @@ func add_hit(base_points: int, boosted: bool) -> int:
 func add_near_miss(pos: Vector3) -> void:
 	score += cfg.near_miss_points
 	near_misses += 1
+	add_fever(cfg.fever_per_near_miss)
 	Events.near_miss.emit(pos, cfg.near_miss_points)
 	Events.score_changed.emit(score, combo)
 
@@ -238,6 +396,7 @@ func add_near_miss(pos: Vector3) -> void:
 func add_police_down(pos: Vector3, with_reward: bool) -> void:
 	police_downed += 1
 	if with_reward:
+		add_fever(cfg.fever_per_police)
 		score += cfg.police_points
 		add_wanted(cfg.wanted_per_police)
 		Events.police_down.emit(pos, cfg.police_points)
@@ -248,10 +407,11 @@ func add_police_down(pos: Vector3, with_reward: bool) -> void:
 func update_bust(near: int, delta: float) -> void:
 	if state != State.PLAYING:
 		return
+	var rate := pow(0.75, perk("bribe")) * (1.0 + maxf(0.0, run_time - cfg.bust_ramp_after) / cfg.bust_ramp_after)
 	if near >= 2:
-		bust += cfg.bust_rate_multi * delta
+		bust += cfg.bust_rate_multi * rate * delta
 	elif near == 1:
-		bust += cfg.bust_rate_one * delta
+		bust += cfg.bust_rate_one * rate * delta
 	else:
 		bust -= cfg.bust_decay * delta
 	bust = clampf(bust, 0.0, 0.9 if invincible else 1.0)

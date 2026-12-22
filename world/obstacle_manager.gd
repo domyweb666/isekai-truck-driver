@@ -20,6 +20,25 @@ var _next_z := 0.0
 func _ready() -> void:
 	# 開局這段距離內不放障礙，讓新玩家先撞到人
 	_next_z = -Game.cfg.obstacle_free_distance
+	Events.quake.connect(_on_quake)
+
+
+func _on_quake(pos: Vector3, radius: float) -> void:
+	for o in obstacles:
+		if o.knocked or o.kind == Obstacle.Kind.RAMP or o.position.distance_to(pos) > radius + o.half_l:
+			continue
+		o.knock(1.0 if o.position.x >= pos.x else -1.0, truck.speed, true)
+		Game.add_bonus(Game.cfg.obstacle_points)
+		Events.obstacle_smashed.emit(o.position, Game.cfg.obstacle_points)
+
+
+## 這個位置的跳台高度，警車開過去時用
+func ramp_height(pos: Vector3) -> float:
+	for o in obstacles:
+		var h := o.ramp_height(pos)
+		if h > 0.0:
+			return h
+	return 0.0
 
 
 func _physics_process(delta: float) -> void:
@@ -51,10 +70,15 @@ func _physics_process(delta: float) -> void:
 		# 卡車撞上
 		var dx := o.position.x - truck.position.x
 		var dz := o.position.z - truck.position.z
-		if absf(dx) < o.half_w + cfg.truck_half_width and absf(dz) < o.half_l + Truck.HALF_LENGTH:
+		if o.kind == Obstacle.Kind.RAMP:
+			if not o.used and not truck.is_airborne() and absf(dx) < o.half_w + 0.5 and dz > -o.half_l - 1.5 and dz < o.half_l:
+				o.used = true
+				truck.jump()
+			continue
+		if truck.position.y < 1.2 and absf(dx) < o.half_w + truck.half_width() and absf(dz) < o.half_l + truck.half_length():
 			var side := signf(dx) if absf(dx) > 0.05 else (1.0 if randf() < 0.5 else -1.0)
-			if truck.is_boosting():
-				# 加速中：直接撞飛，不掉速
+			if truck.is_smashing():
+				# 加速或暴走中：直接撞飛，不掉速
 				o.knock(side, truck.speed, true)
 				Game.add_bonus(cfg.obstacle_points)
 				Events.obstacle_smashed.emit(o.position, cfg.obstacle_points)
@@ -69,6 +93,8 @@ func _physics_process(delta: float) -> void:
 		if police == null:
 			continue
 		for car in police.chasers:
+			if car.position.y > 1.0:
+				continue
 			var cdx := o.position.x - car.position.x
 			var cdz := o.position.z - car.position.z
 			if absf(cdx) < o.half_w + PoliceCar.HALF_WIDTH and absf(cdz) < o.half_l + PoliceCar.HALF_LENGTH:
@@ -80,12 +106,18 @@ func _physics_process(delta: float) -> void:
 
 func _spawn(z: float) -> void:
 	var cfg := Game.cfg
+	# 人群的位置留空，讓玩家可以整排撞下去
+	if spawner and spawner.in_group_zone(z, 9.0):
+		return
 	var o := pool.take("obstacle") as Obstacle
 	if o == null:
 		o = Obstacle.new()
 	var r := randf()
 	var x := 0.0
-	if r < 0.5:
+	if randf() < cfg.ramp_chance:
+		o.kind = Obstacle.Kind.RAMP
+		x = [-3.0, 0.0, 3.0][randi() % 3]
+	elif r < 0.5:
 		o.kind = Obstacle.Kind.PARKED_CAR
 		x = (-1.0 if randf() < 0.5 else 1.0) * (cfg.road_half_width - 1.1)
 	elif r < 0.85:

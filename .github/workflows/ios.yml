@@ -41,7 +41,11 @@ jobs:
           "$GODOT" --headless --path . -s tools/check_font.gd
           "$GODOT" --headless --fixed-fps 60 --path . -- --ramtest | tee ram.log
           "$GODOT" --headless --fixed-fps 60 --path . -- --idle | tee idle.log
-          ! grep -E "SCRIPT ERROR|Parse Error" ram.log idle.log
+          "$GODOT" --headless --fixed-fps 60 --path . -- --feattest | tee feat.log
+          "$GODOT" --headless --fixed-fps 60 --path . -- --picktest | tee pick.log
+          ! grep -E "SCRIPT ERROR|Parse Error" ram.log idle.log feat.log pick.log
+          grep -q "FEATTEST ok=true" feat.log
+          grep -q "PICKTEST ok=true" pick.log
           grep -q "AUTOTEST mode=idle over=true" idle.log
 
       # 只有手動觸發（Run workflow）且設好 Apple 的 Secrets 才簽章並上傳 TestFlight；push 只跑測試和未簽章版
