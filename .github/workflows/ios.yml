@@ -38,6 +38,7 @@ jobs:
       - name: Run gameplay tests
         run: |
           set -euo pipefail
+          "$GODOT" --headless --path . -s tools/check_font.gd
           "$GODOT" --headless --fixed-fps 60 --path . -- --ramtest | tee ram.log
           "$GODOT" --headless --fixed-fps 60 --path . -- --idle | tee idle.log
           ! grep -E "SCRIPT ERROR|Parse Error" ram.log idle.log
