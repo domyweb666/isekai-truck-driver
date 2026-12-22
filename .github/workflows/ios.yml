@@ -43,13 +43,13 @@ jobs:
           ! grep -E "SCRIPT ERROR|Parse Error" ram.log idle.log
           grep -q "AUTOTEST mode=idle over=true" idle.log
 
-      # 有設定 Apple 的 Secrets 才簽章並上傳 TestFlight，沒有就只編未簽章版
+      # 只有手動觸發（Run workflow）且設好 Apple 的 Secrets 才簽章並上傳 TestFlight；push 只跑測試和未簽章版
       - name: Check signing secrets
         id: sign
         env:
           KEY: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          if [ -n "$KEY" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$KEY" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Apply team, bundle id and build number
         if: steps.sign.outputs.on == 'true'
